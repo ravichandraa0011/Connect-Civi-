@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Find a civil engineer{% endblock %}
+{% block content %}
+  <h1 style="font-size: 28px; font-weight: 600;">Find a civil engineer</h1>
+  <div class="card">
+    <table style="width: 100%; border-collapse: collapse; text-align: left;">
+      <thead>
+        <tr style="border-bottom: 1px solid var(--divider); font-size: 13px; color: var(--text-2);">
+          <th style="padding: 8px 0;">Rank</th>
+          <th style="padding: 8px 0;">Engineer</th>
+          <th style="padding: 8px 0;">City</th>
+          <th style="padding: 8px 0; text-align: right;">Score</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for eng in top_five %}
+          <tr style="border-bottom: 1px solid var(--divider);">
+            <td style="padding: 10px 0;">#{{ forloop.counter }}</td>
+            <td style="padding: 10px 0;">{{ eng.user.full_name }}</td>
+            <td style="padding: 10px 0;">{{ eng.primary_city.name }}</td>
+            <td style="padding: 10px 0; text-align: right;">{{ eng.score }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" style="padding: 12px 0;">No engineers are listed yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

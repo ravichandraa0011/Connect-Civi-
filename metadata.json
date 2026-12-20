@@ -1,0 +1,6 @@
+{
+  "name": "Civil Engineer Directory",
+  "description": "Find and hire verified civil engineers by country, region, city, or map based on verified projects, rank, and client reviews.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

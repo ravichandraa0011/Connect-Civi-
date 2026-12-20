@@ -1,0 +1,266 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #F6F5F1;
+  --color-surface: #FFFFFF;
+  --color-obsidian: #0B111C;
+  --color-obsidian-2: #121A29;
+  --color-obsidian-line: rgba(255, 255, 255, 0.14);
+  --color-text: #0F172A;
+  --color-text-2: #4A5568;
+  --color-border: #DBD8CF;
+  --color-border-hover: #0F172A;
+  --color-divider: #E3E0D8;
+  --color-accent: #C23B10;
+  --color-accent-hover: #962A08;
+  --color-accent-tint: #F9EEE9;
+  --color-success: #15803D;
+  --color-warning: #B45309;
+  --color-danger: #B91C1C;
+  --font-display: "Fraunces", Georgia, Cambria, serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+html,
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.62;
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.heading-hero {
+  font-family: var(--font-display);
+  font-size: clamp(2.65rem, 5.4vw, 4.95rem);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+
+.heading-page {
+  font-family: var(--font-display);
+  font-size: clamp(2.05rem, 3.6vw, 3.15rem);
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  color: var(--color-text);
+  text-wrap: balance;
+}
+
+.heading-section {
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 2.5vw, 2.3rem);
+  font-weight: 500;
+  line-height: 1.14;
+  letter-spacing: -0.024em;
+  color: var(--color-text);
+  text-wrap: balance;
+}
+
+.section-kicker {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--color-accent);
+}
+
+.plate-index {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural drafting grids */
+.blueprint-grid-dark {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.blueprint-grid-light {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Sharp architectural drafting plates (no puffy 20px bubbles) */
+@layer components {
+  .surface-card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
+  }
+
+  .directory-card,
+  .interactive-card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 220ms ease-out,
+      box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .directory-card:hover,
+  .interactive-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(15, 23, 42, 0.42);
+    box-shadow: 0 16px 36px -22px rgba(15, 23, 42, 0.22);
+  }
+
+  .directory-card:active,
+  .interactive-card:active {
+    transform: translateY(-1px);
+  }
+}
+
+.image-zoom {
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hairline architectural range slider for 3D plinth */
+.arch-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.24);
+  outline: none;
+  cursor: pointer;
+}
+
+.arch-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #E05323;
+  border: 1px solid #FFFFFF;
+  cursor: pointer;
+  transition: transform 160ms ease-out;
+}
+
+.arch-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.arch-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #E05323;
+  border: 1px solid #FFFFFF;
+  cursor: pointer;
+}
+
+@keyframes skeletonShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #eceae2 0%,
+    #f6f4ee 45%,
+    #eceae2 90%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.6s ease-in-out infinite;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .responsive-table thead {
+    display: none;
+  }
+  .responsive-table tr {
+    display: block;
+    border-bottom: 1px solid var(--color-divider);
+    padding: 1rem 0;
+  }
+  .responsive-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.32rem 0;
+    text-align: right;
+  }
+  .responsive-table td::before {
+    content: attr(data-label);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--color-text-2);
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .directory-card,
+  .interactive-card,
+  .image-zoom {
+    transition: none;
+  }
+  .directory-card:hover,
+  .interactive-card:hover,
+  .directory-card:active,
+  .interactive-card:active {
+    transform: none;
+  }
+  .skeleton-shimmer {
+    animation: none;
+  }
+}

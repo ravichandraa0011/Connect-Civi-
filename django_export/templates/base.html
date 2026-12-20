@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}Civil Engineer Directory{% endblock %}</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #F3F3F1;
+        --surface: #FAFAF8;
+        --text: #1E2A32;
+        --text-2: #5C6770;
+        --border: #D5D9DD;
+        --divider: #E4E7EA;
+        --accent: #1D5C63;
+        --accent-hover: #164A50;
+        --accent-tint: #E4EEEF;
+        --success: #2F6B4F;
+        --warning: #8A5A14;
+        --danger: #9A3B32;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "IBM Plex Sans", sans-serif;
+        font-size: 15px;
+        line-height: 1.5;
+      }
+      header {
+        height: 56px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+      }
+      .container {
+        width: 100%;
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="container">
+        <strong>Civil Engineer Directory</strong>
+      </div>
+    </header>
+    <main class="container" style="padding-top: 24px; padding-bottom: 32px;">
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>
