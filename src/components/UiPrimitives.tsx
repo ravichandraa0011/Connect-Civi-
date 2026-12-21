@@ -102,11 +102,15 @@ export function ProjectCoverImage({
   fallbackSrc = '/src/assets/images/feature_engineering_studio_1797773317624.jpg',
   alt,
   className = '',
+  loading = 'lazy',
+  decoding = 'async',
 }: {
   src: string;
   fallbackSrc?: string;
   alt: string;
   className?: string;
+  loading?: 'lazy' | 'eager';
+  decoding?: 'async' | 'sync' | 'auto';
 }) {
   const [currentSrc, setCurrentSrc] = useState(src || fallbackSrc);
 
@@ -118,6 +122,8 @@ export function ProjectCoverImage({
     <img
       src={currentSrc}
       alt={alt}
+      loading={loading}
+      decoding={decoding}
       referrerPolicy="no-referrer"
       onError={() => {
         if (currentSrc !== fallbackSrc) setCurrentSrc(fallbackSrc);
@@ -268,11 +274,15 @@ export function UserAvatar({
   avatarUrl,
   size = 'md',
   className = '',
+  loading = 'lazy',
+  decoding = 'async',
 }: {
   fullName: string;
   avatarUrl?: string | null;
   size?: keyof typeof AVATAR_SIZE_MAP;
   className?: string;
+  loading?: 'lazy' | 'eager';
+  decoding?: 'async' | 'sync' | 'auto';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const sizeClass = AVATAR_SIZE_MAP[size];
@@ -285,6 +295,8 @@ export function UserAvatar({
     <img
       src={avatarUrl}
       alt={fullName}
+      loading={loading}
+      decoding={decoding}
       referrerPolicy="no-referrer"
       onError={() => setImgFailed(true)}
       className={`shrink-0 rounded-full border border-border bg-bg object-cover object-top ${sizeClass} ${className}`}
@@ -319,6 +331,8 @@ export function AvatarPresetPicker({
             <img
               src={item.url}
               alt={item.label}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-12 w-12 rounded-full border border-border object-cover object-top"
             />

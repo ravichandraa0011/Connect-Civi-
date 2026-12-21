@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useMemo } from 'react';
 import { parseMarkdownBlocks } from '../lib/chat-attachments.ts';
 
 function renderInline(text: string): React.ReactNode[] {
@@ -56,18 +56,22 @@ function renderInline(text: string): React.ReactNode[] {
   return tokens;
 }
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   inverted = false,
 }: {
   content: string;
   inverted?: boolean;
 }) {
+  const blocks = useMemo(
+    () => (inverted ? [] : parseMarkdownBlocks(content)),
+    [content, inverted]
+  );
+
   if (inverted) {
     return <div className="whitespace-pre-wrap text-[14px] leading-relaxed">{content}</div>;
   }
 
-  const blocks = parseMarkdownBlocks(content);
   if (blocks.length === 0) {
     return <div className="whitespace-pre-wrap text-[14px] leading-relaxed">{content}</div>;
   }
@@ -172,4 +176,4 @@ export function MarkdownContent({
       })}
     </div>
   );
-}
+});

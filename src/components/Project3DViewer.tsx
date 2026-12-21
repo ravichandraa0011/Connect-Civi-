@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Eye, EyeOff, Layers, RotateCcw } from 'lucide-react';
 import {
   STRUCTURE_SPECS,
   type CameraPresetId,
   type StructureId,
 } from '../lib/studio3d.ts';
-import {
-  StructuralViewport,
-  type HoveredPartInfo,
-  type SelectedPartInfo,
+import type {
+  HoveredPartInfo,
+  SelectedPartInfo,
 } from '../three/StructuralViewport.tsx';
+
+const StructuralViewport = lazy(() =>
+  import('../three/StructuralViewport.tsx').then((m) => ({ default: m.StructuralViewport }))
+);
 
 export function Project3DViewer({
   model3dType,
@@ -93,17 +96,31 @@ export function Project3DViewer({
         className={`relative w-full ${heightClass}`}
         style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
       >
-        <StructuralViewport
-          structureId={model3dType}
-          finishId="architectural_concrete"
-          explodeFactor={explodeFactor}
-          cameraPreset={cameraPreset}
-          presetVersion={presetVersion}
-          hiddenLayers={hiddenLayers}
-          selectedPartKey={selectedPart?.key ?? null}
-          onSelectPart={setSelectedPart}
-          onHoverPart={setHoveredPart}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="flex h-full w-full flex-col items-center justify-center gap-3"
+              style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
+            >
+              <div className="h-20 w-40 animate-pulse rounded-[6px] border border-white/15 bg-white/5" />
+              <span className="rounded-[4px] border border-white/15 bg-[#0F172A]/90 px-3 py-1 text-[12px] font-medium text-white">
+                Loading 3D viewport...
+              </span>
+            </div>
+          }
+        >
+          <StructuralViewport
+            structureId={model3dType}
+            finishId="architectural_concrete"
+            explodeFactor={explodeFactor}
+            cameraPreset={cameraPreset}
+            presetVersion={presetVersion}
+            hiddenLayers={hiddenLayers}
+            selectedPartKey={selectedPart?.key ?? null}
+            onSelectPart={setSelectedPart}
+            onHoverPart={setHoveredPart}
+          />
+        </Suspense>
 
         {hoveredPart && (
           <div

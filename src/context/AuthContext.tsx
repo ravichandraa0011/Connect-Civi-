@@ -1,7 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase-client.ts';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { UserRole } from '../lib/domain.ts';
+
+async function loadFirebaseAuth() {
+  const [{ onAuthStateChanged, signInWithPopup, signOut }, { auth, googleAuthProvider }] =
+    await Promise.all([import('firebase/auth'), import('../lib/firebase-client.ts')]);
+  return { onAuthStateChanged, signInWithPopup, signOut, auth, googleAuthProvider };
+}
 
 export interface AuthUser {
   id: string;
@@ -86,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let unsub: (() => void) | null = null;
     const savedToken = readStoredToken();
 
     const restoreSaved = async () => {
@@ -109,36 +114,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    const initPromise = restoreSaved();
-
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      await initPromise;
+    const init = async () => {
+      await restoreSaved();
       if (!active) return;
-      if (fbUser) {
-        try {
-          const idToken = await fbUser.getIdToken();
-          const res = await fetch('/api/auth/firebase', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idToken }),
-          });
-          if (res.ok && active) {
-            const data = (await res.json()) as { user: AuthUser };
-            writeStoredToken(idToken);
-            setToken(idToken);
-            setUser(data.user);
+      setLoading(false);
+      // Load Firebase Auth asynchronously so it stays out of the critical entry bundle.
+      try {
+        const { onAuthStateChanged, auth } = await loadFirebaseAuth();
+        if (!active) return;
+        unsub = onAuthStateChanged(auth, async (fbUser) => {
+          if (!active || !fbUser) return;
+          try {
+            const idToken = await fbUser.getIdToken();
+            const res = await fetch('/api/auth/firebase', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            });
+            if (res.ok && active) {
+              const data = (await res.json()) as { user: AuthUser };
+              writeStoredToken(idToken);
+              setToken(idToken);
+              setUser(data.user);
+            }
+          } catch {
+            // Ignore sync failure
           }
-        } catch {
-          // Ignore sync failure
-        }
+        });
+      } catch {
+        // Ignore Firebase client init errors in offline/dev environments
       }
-      if (active) {
-        setLoading(false);
-      }
-    });
+    };
+
+    void init();
     return () => {
       active = false;
-      unsub();
+      unsub?.();
     };
   }, []);
 
@@ -150,6 +161,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async (): Promise<AuthUser> => {
+    const { signInWithPopup, auth, googleAuthProvider } = await loadFirebaseAuth();
     const result = await signInWithPopup(auth, googleAuthProvider);
     const idToken = await result.user.getIdToken();
     const res = await fetch('/api/auth/firebase', {
@@ -172,25 +184,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(null);
     setUser(null);
     try {
+      const { signOut, auth } = await loadFirebaseAuth();
       await signOut(auth);
     } catch {
       // Ignore if not signed into Firebase
     }
   }, []);
 
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      token,
+      loading,
+      setSession,
+      refreshUser,
+      signInWithGoogle,
+      logout,
+      apiFetch,
+    }),
+    [user, token, loading, setSession, refreshUser, signInWithGoogle, logout, apiFetch]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        loading,
-        setSession,
-        refreshUser,
-        signInWithGoogle,
-        logout,
-        apiFetch,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -21,6 +21,9 @@ export interface MaterialBundle {
   applyFinish: (finishId: FinishId) => void;
 }
 
+const cachedNoiseCanvases = new Map<string, HTMLCanvasElement>();
+let cachedShadowCanvas: HTMLCanvasElement | null = null;
+
 function createNoiseCanvas(
   size: number,
   baseR: number,
@@ -29,6 +32,10 @@ function createNoiseCanvas(
   variance: number,
   mode: 'concrete' | 'concreteRough' | 'brushed' | 'weatheredColor' | 'weatheredRough' | 'grain' | 'slateGrid'
 ): HTMLCanvasElement {
+  const cacheKey = `${size}:${baseR}:${baseG}:${baseB}:${variance}:${mode}`;
+  const existing = cachedNoiseCanvases.get(cacheKey);
+  if (existing) return existing;
+
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -152,10 +159,12 @@ function createNoiseCanvas(
     ctx.strokeRect(0.5, 0.5, size - 1, size - 1);
   }
 
+  cachedNoiseCanvases.set(cacheKey, canvas);
   return canvas;
 }
 
-function createRadialShadowTexture(): THREE.CanvasTexture {
+function getRadialShadowCanvas(): HTMLCanvasElement {
+  if (cachedShadowCanvas) return cachedShadowCanvas;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -169,7 +178,12 @@ function createRadialShadowTexture(): THREE.CanvasTexture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
-  const tex = new THREE.CanvasTexture(canvas);
+  cachedShadowCanvas = canvas;
+  return canvas;
+}
+
+function createRadialShadowTexture(): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(getRadialShadowCanvas());
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

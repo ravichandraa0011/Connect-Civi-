@@ -1,5 +1,5 @@
 /// <reference types="google.maps" />
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   InfoWindow,
@@ -10,7 +10,7 @@ import {
   APILoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { useMapsKeyState } from '../context/MapsKeyContext.tsx';
+import { MapsKeyProvider, useMapsKeyState } from '../context/MapsKeyContext.tsx';
 import { UserAvatar } from './UiPrimitives.tsx';
 
 export interface MapMarkerPoint {
@@ -46,22 +46,38 @@ function MapViewportSync({
   selectedId: string | null;
 }) {
   const map = useMap();
+  const engineersRef = useRef(engineers);
+  engineersRef.current = engineers;
+
+  const boundsSignature = useMemo(
+    () => engineers.map((eng) => `${eng.id}:${eng.latitude}:${eng.longitude}`).join('|'),
+    [engineers]
+  );
+
+  const centerLat = center[0];
+  const centerLng = center[1];
 
   useEffect(() => {
     if (!map) return;
 
-    if (engineers.length > 1 && !selectedId && zoom <= 2 && typeof google !== 'undefined') {
+    const currentEngineers = engineersRef.current;
+    if (
+      currentEngineers.length > 1 &&
+      !selectedId &&
+      zoom <= 2 &&
+      typeof google !== 'undefined'
+    ) {
       const bounds = new google.maps.LatLngBounds();
-      for (const eng of engineers) {
+      for (const eng of currentEngineers) {
         bounds.extend({ lat: eng.latitude, lng: eng.longitude });
       }
       map.fitBounds(bounds, { top: 44, right: 44, bottom: 44, left: 44 });
       return;
     }
 
-    map.panTo({ lat: center[0], lng: center[1] });
+    map.panTo({ lat: centerLat, lng: centerLng });
     map.setZoom(zoom);
-  }, [map, engineers, center[0], center[1], zoom, selectedId]);
+  }, [map, boundsSignature, centerLat, centerLng, zoom, selectedId]);
 
   return null;
 }
@@ -256,7 +272,7 @@ function GoogleMapInner({
   );
 }
 
-export function EngineerMap({
+function EngineerMapContent({
   engineers,
   center = [24.0, 15.0],
   zoom = 2,
@@ -298,5 +314,13 @@ export function EngineerMap({
       onSelectEngineer={onSelectEngineer}
       heightClass={heightClass}
     />
+  );
+}
+
+export function EngineerMap(props: EngineerMapProps) {
+  return (
+    <MapsKeyProvider>
+      <EngineerMapContent {...props} />
+    </MapsKeyProvider>
   );
 }

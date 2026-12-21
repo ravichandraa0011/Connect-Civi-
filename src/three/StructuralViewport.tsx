@@ -41,17 +41,25 @@ const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _pointerNdc = new THREE.Vector2();
 
+let cachedSoftwareWebGL: boolean | null = null;
+
 function detectSoftwareWebGL(): boolean {
+  if (cachedSoftwareWebGL !== null) return cachedSoftwareWebGL;
   try {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
+    if (!gl) {
+      cachedSoftwareWebGL = true;
+      return true;
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    cachedSoftwareWebGL = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return cachedSoftwareWebGL;
   } catch {
+    cachedSoftwareWebGL = true;
     return true;
   }
 }
@@ -103,6 +111,11 @@ export function StructuralViewport({
   };
 
   const loadedStructureIdRef = useRef<StructureId | null>(null);
+  const lastAppliedPresetRef = useRef<{
+    structureId: StructureId;
+    cameraPreset: CameraPresetId;
+    presetVersion: number;
+  } | null>(null);
   const sceneStateRef = useRef<{
     requestRender: () => void;
     rebuildModel: (id: StructureId) => void;
@@ -209,8 +222,33 @@ export function StructuralViewport({
     let cameraAnimating = false;
     let activeHoverKey: string | null = null;
     let activeSelectedKey: string | null = propsRef.current.selectedPartKey ?? null;
+    let lastEmittedHover: { key: string | null; x: number; y: number } = {
+      key: null,
+      x: -1,
+      y: -1,
+    };
     let buildToken = 0;
     let buildTimerId = 0;
+
+    function emitHoverPart(next: HoveredPartInfo | null) {
+      if (!next) {
+        if (lastEmittedHover.key !== null) {
+          lastEmittedHover = { key: null, x: -1, y: -1 };
+          propsRef.current.onHoverPart?.(null);
+        }
+        return;
+      }
+      const roundedX = Math.round(next.x);
+      const roundedY = Math.round(next.y);
+      const keyChanged = next.key !== lastEmittedHover.key;
+      const movedSignificantly =
+        Math.abs(roundedX - lastEmittedHover.x) >= 16 ||
+        Math.abs(roundedY - lastEmittedHover.y) >= 16;
+      if (keyChanged || movedSignificantly) {
+        lastEmittedHover = { key: next.key, x: roundedX, y: roundedY };
+        propsRef.current.onHoverPart?.({ ...next, x: roundedX, y: roundedY });
+      }
+    }
 
     _camGoalPos.set(...initialPreset.position);
     _camGoalTarget.set(...initialPreset.target);
@@ -238,7 +276,7 @@ export function StructuralViewport({
       }
       if (activeHoverKey && hidden[activeHoverKey]) {
         activeHoverKey = null;
-        propsRef.current.onHoverPart?.(null);
+        emitHoverPart(null);
       }
       if (activeSelectedKey && hidden[activeSelectedKey]) {
         activeSelectedKey = null;
@@ -412,9 +450,7 @@ export function StructuralViewport({
         currentBuilt.setHighlight(activeHoverKey, activeSelectedKey);
         requestRender();
       }
-      propsRef.current.onHoverPart?.(
-        found ? { ...found.part, x: found.x, y: found.y } : null
-      );
+      emitHoverPart(found ? { ...found.part, x: found.x, y: found.y } : null);
     };
 
     const onPointerLeave = () => {
@@ -424,7 +460,7 @@ export function StructuralViewport({
         currentBuilt?.setHighlight(null, activeSelectedKey);
         requestRender();
       }
-      propsRef.current.onHoverPart?.(null);
+      emitHoverPart(null);
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -437,7 +473,7 @@ export function StructuralViewport({
         currentBuilt.setHighlight(activeHoverKey, activeSelectedKey);
         propsRef.current.onSelectPart(found.part);
         if (e.pointerType === 'touch') {
-          propsRef.current.onHoverPart?.({ ...found.part, x: found.x, y: found.y });
+          emitHoverPart({ ...found.part, x: found.x, y: found.y });
         }
         requestRender();
         return;
@@ -447,7 +483,7 @@ export function StructuralViewport({
       currentBuilt.setHighlight(activeHoverKey, null);
       propsRef.current.onSelectPart(null);
       if (e.pointerType === 'touch') {
-        propsRef.current.onHoverPart?.(null);
+        emitHoverPart(null);
       }
       requestRender();
     };
@@ -480,7 +516,7 @@ export function StructuralViewport({
         setIsBuilding(true);
         activeHoverKey = null;
         activeSelectedKey = propsRef.current.selectedPartKey ?? null;
-        propsRef.current.onHoverPart?.(null);
+        emitHoverPart(null);
 
         const commitBuild = () => {
           if (disposed || myToken !== buildToken) return;
@@ -572,6 +608,7 @@ export function StructuralViewport({
       }
       sceneStateRef.current = null;
       loadedStructureIdRef.current = null;
+      lastAppliedPresetRef.current = null;
     };
   }, []);
 
@@ -594,6 +631,19 @@ export function StructuralViewport({
   }, [hiddenLayers, selectedPartKey]);
 
   useEffect(() => {
+    const prev = lastAppliedPresetRef.current;
+    if (!prev) {
+      lastAppliedPresetRef.current = { structureId, cameraPreset, presetVersion };
+      return;
+    }
+    if (
+      prev.structureId === structureId &&
+      prev.cameraPreset === cameraPreset &&
+      prev.presetVersion === presetVersion
+    ) {
+      return;
+    }
+    lastAppliedPresetRef.current = { structureId, cameraPreset, presetVersion };
     sceneStateRef.current?.triggerCameraPreset(structureId, cameraPreset);
   }, [cameraPreset, presetVersion, structureId]);
 

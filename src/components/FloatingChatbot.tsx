@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Maximize2,
   MapPin,
@@ -12,7 +12,12 @@ import { AppLink, useRouter } from '../context/RouterContext.tsx';
 import type { AllowedChatModel, GroundingMode } from '../lib/ai-helpers.ts';
 import type { AttachedContextItem, ResponseLanguage } from '../lib/chat-attachments.ts';
 import { ALL_STRUCTURE_IDS, STRUCTURE_SPECS, type StructureId } from '../lib/studio3d.ts';
-import { EngineeringChatPanel, type ChatMessage } from './EngineeringChatPanel.tsx';
+import type { ChatMessage } from './EngineeringChatPanel.tsx';
+import { LoadingState } from './UiPrimitives.tsx';
+
+const EngineeringChatPanel = lazy(() =>
+  import('./EngineeringChatPanel.tsx').then((m) => ({ default: m.EngineeringChatPanel }))
+);
 
 export function FloatingChatbot() {
   const { pathname, searchParams } = useRouter();
@@ -36,33 +41,38 @@ export function FloatingChatbot() {
   const segments = useMemo(() => pathname.split('/').filter(Boolean), [pathname]);
 
   useEffect(() => {
-    let cancelled = false;
-    if (segments[0] === 'engineers' && segments[1]) {
-      const slug = segments[1];
-      fetch(`/api/engineers/${encodeURIComponent(slug)}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (cancelled || !data?.engineer) return;
-          const eng = data.engineer;
-          const projCount = Array.isArray(data.projects) ? data.projects.length : 0;
-          setEngineerContext({
-            id: `page:eng:${slug}`,
-            kind: 'engineer',
-            title: `${eng.fullName} (${eng.engineerCode})`,
-            summary: `${eng.headline}. Location: ${eng.cityName}, ${eng.countryName}. Experience: ${eng.yearsExperience} years. Score: ${Number(eng.score || 0).toFixed(1)}, World rank #${eng.rankWorld ?? 'unranked'}. Portfolio projects: ${projCount}.`,
-          });
-        })
-        .catch(() => {});
-    } else {
+    const slug = segments[0] === 'engineers' && segments[1] ? segments[1] : null;
+    if (!slug) {
       setEngineerContext(null);
+      return;
     }
+    if (!open) return;
+
+    let cancelled = false;
+    fetch(`/api/engineers/${encodeURIComponent(slug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.engineer) return;
+        const eng = data.engineer;
+        const projCount = Array.isArray(data.projects) ? data.projects.length : 0;
+        setEngineerContext({
+          id: `page:eng:${slug}`,
+          kind: 'engineer',
+          title: `${eng.fullName} (${eng.engineerCode})`,
+          summary: `${eng.headline}. Location: ${eng.cityName}, ${eng.countryName}. Experience: ${eng.yearsExperience} years. Score: ${Number(eng.score || 0).toFixed(1)}, World rank #${eng.rankWorld ?? 'unranked'}. Portfolio projects: ${projCount}.`,
+        });
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [segments]);
+  }, [open, segments]);
 
   const suggestedContext = useMemo<AttachedContextItem | null>(() => {
-    if (engineerContext) return engineerContext;
+    const slug = segments[0] === 'engineers' && segments[1] ? segments[1] : null;
+    if (slug && engineerContext && engineerContext.id === `page:eng:${slug}`) {
+      return engineerContext;
+    }
     if (pathname === '/studio') {
       const rawStructure = searchParams.get('structure') as StructureId | null;
       const structureId =
@@ -92,7 +102,7 @@ export function FloatingChatbot() {
       };
     }
     return null;
-  }, [engineerContext, pathname, searchParams]);
+  }, [engineerContext, pathname, searchParams, segments]);
 
   // Avoid duplicate widget on the dedicated AI Studio page
   if (pathname === '/assistant') {
@@ -202,18 +212,26 @@ export function FloatingChatbot() {
 
             {/* Embedded Multimodal Chat Panel */}
             <div className="min-h-0 flex-1 p-0 [&>section]:rounded-none [&>section]:border-0 [&>section]:shadow-none">
-              <EngineeringChatPanel
-                messages={messages}
-                setMessages={setMessages}
-                model={model}
-                setModel={setModel}
-                persona={persona}
-                groundingMode={groundingMode}
-                language={language}
-                setLanguage={setLanguage}
-                suggestedContext={suggestedContext}
-                compact
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center p-4">
+                    <LoadingState label="Loading assistant..." />
+                  </div>
+                }
+              >
+                <EngineeringChatPanel
+                  messages={messages}
+                  setMessages={setMessages}
+                  model={model}
+                  setModel={setModel}
+                  persona={persona}
+                  groundingMode={groundingMode}
+                  language={language}
+                  setLanguage={setLanguage}
+                  suggestedContext={suggestedContext}
+                  compact
+                />
+              </Suspense>
             </div>
           </motion.div>
         )}

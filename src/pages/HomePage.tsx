@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, MapPin, RotateCcw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import heroCableBridgeImg from '../assets/images/hero_cable_bridge_twilight_1797773315197.jpg';
 import { AppLink, useRouter } from '../context/RouterContext.tsx';
 import {
   AnimatedCounter,
@@ -19,11 +20,14 @@ import {
   type CameraPresetId,
   type StructureId,
 } from '../lib/studio3d.ts';
-import {
-  StructuralViewport,
-  type HoveredPartInfo,
-  type SelectedPartInfo,
+import type {
+  HoveredPartInfo,
+  SelectedPartInfo,
 } from '../three/StructuralViewport.tsx';
+
+const StructuralViewport = lazy(() =>
+  import('../three/StructuralViewport.tsx').then((m) => ({ default: m.StructuralViewport }))
+);
 
 interface CountryItem {
   id: string;
@@ -104,6 +108,31 @@ export function HomePage() {
   const [plinthPresetVersion, setPlinthPresetVersion] = useState(0);
   const [hoveredPart, setHoveredPart] = useState<HoveredPartInfo | null>(null);
   const [selectedPart, setSelectedPart] = useState<SelectedPartInfo | null>(null);
+  const plinthSectionRef = useRef<HTMLElement | null>(null);
+  const [plinthInView, setPlinthInView] = useState(
+    () => typeof window !== 'undefined' && typeof IntersectionObserver === 'undefined'
+  );
+
+  useEffect(() => {
+    if (plinthInView) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setPlinthInView(true);
+      return;
+    }
+    const node = plinthSectionRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setPlinthInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [plinthInView]);
 
   useEffect(() => {
     let active = true;
@@ -149,17 +178,40 @@ export function HomePage() {
     setSelectedPart(null);
   };
 
-  const selectedCountry = countries.find((c) => c.slug === countrySlug);
-  const availableRegions = selectedCountry
-    ? regions.filter((r) => r.countryId === selectedCountry.id)
-    : regions;
+  const selectedCountry = useMemo(
+    () => countries.find((c) => c.slug === countrySlug),
+    [countries, countrySlug]
+  );
+  const availableRegions = useMemo(
+    () =>
+      selectedCountry
+        ? regions.filter((r) => r.countryId === selectedCountry.id)
+        : regions,
+    [regions, selectedCountry]
+  );
 
-  const selectedRegion = availableRegions.find((r) => r.slug === regionSlug);
-  const availableCities = selectedRegion
-    ? cities.filter((c) => c.regionId === selectedRegion.id)
-    : selectedCountry
-      ? cities.filter((c) => availableRegions.some((r) => r.id === c.regionId))
-      : cities;
+  const selectedRegion = useMemo(
+    () => availableRegions.find((r) => r.slug === regionSlug),
+    [availableRegions, regionSlug]
+  );
+  const availableCities = useMemo(() => {
+    if (selectedRegion) {
+      return cities.filter((c) => c.regionId === selectedRegion.id);
+    }
+    if (selectedCountry) {
+      const regionIds = new Set(availableRegions.map((r) => r.id));
+      return cities.filter((c) => regionIds.has(c.regionId));
+    }
+    return cities;
+  }, [cities, selectedRegion, selectedCountry, availableRegions]);
+
+  const countryCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const eng of allEngineers) {
+      counts.set(eng.countrySlug, (counts.get(eng.countrySlug) ?? 0) + 1);
+    }
+    return counts;
+  }, [allEngineers]);
 
   const buildBrowseUrl = () => {
     let path = '/browse';
@@ -214,8 +266,9 @@ export function HomePage() {
         className="relative overflow-hidden bg-[#0B111C] text-white"
       >
         <img
-          src="/src/assets/images/hero_cable_bridge_twilight_1797773315197.jpg"
+          src={heroCableBridgeImg}
           alt="Monumental white A-pylon cable-stayed bridge spanning dark twilight water"
+          fetchPriority="high"
           referrerPolicy="no-referrer"
           className="absolute inset-0 h-full w-full object-cover object-center opacity-75"
         />
@@ -289,6 +342,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => {
+                  setPlinthInView(true);
                   const el = document.getElementById('live-3d-plinth');
                   if (el) el.scrollIntoView({ behavior: 'smooth' });
                   else navigate('/studio');
@@ -364,6 +418,8 @@ export function HomePage() {
                 <img
                   src="/src/assets/images/feature_tunnel_segmental_1797773315629.jpg"
                   alt="Curved concrete bored metro tunnel with interlocking precast segmental rings"
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="image-zoom h-[300px] w-full object-cover opacity-90 sm:h-[360px] md:h-[420px] group-hover:scale-[1.03] group-hover:opacity-100"
                 />
@@ -401,6 +457,8 @@ export function HomePage() {
                   <img
                     src="/src/assets/images/feature_timber_diagrid_1797773316068.jpg"
                     alt="Soaring mass-timber and brushed steel diagrid atrium with geometric daylight"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="image-zoom h-full w-full object-cover opacity-90 group-hover:scale-[1.03] group-hover:opacity-100"
                   />
@@ -439,6 +497,8 @@ export function HomePage() {
                   <img
                     src="/src/assets/images/feature_engineering_studio_1797773317624.jpg"
                     alt="Dark basalt engineering desk with white 3D-printed arch bridge model, calipers, and rolled drafting drawings"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="image-zoom aspect-[16/10] w-full object-cover group-hover:scale-[1.03]"
                   />
@@ -478,6 +538,8 @@ export function HomePage() {
                   <img
                     src="/src/assets/images/built_viaduct_bridge_1795582224584.jpg"
                     alt="Precast segmental elevated viaduct infrastructure"
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="image-zoom aspect-[16/10] max-h-[340px] w-full object-cover group-hover:scale-[1.03]"
                   />
@@ -506,6 +568,7 @@ export function HomePage() {
 
       {/* BAND 3 — LIVE INTERACTIVE 3D STRUCTURAL PLINTH (Full-Bleed Obsidian) */}
       <section
+        ref={plinthSectionRef}
         id="live-3d-plinth"
         aria-labelledby="plinth-heading"
         className="blueprint-grid-dark relative scroll-mt-[70px] bg-[#0B111C] py-20 text-white md:py-28"
@@ -565,17 +628,43 @@ export function HomePage() {
                 className="relative h-[380px] w-full sm:h-[440px] lg:h-[500px]"
                 style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
               >
-                <StructuralViewport
-                  structureId={plinthModel}
-                  finishId="architectural_concrete"
-                  explodeFactor={plinthExplode}
-                  cameraPreset={plinthPreset}
-                  presetVersion={plinthPresetVersion}
-                  hiddenLayers={{}}
-                  selectedPartKey={selectedPart?.key ?? null}
-                  onSelectPart={setSelectedPart}
-                  onHoverPart={setHoveredPart}
-                />
+                {plinthInView ? (
+                  <Suspense
+                    fallback={
+                      <div
+                        className="flex h-full w-full flex-col items-center justify-center gap-3"
+                        style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
+                      >
+                        <div className="h-24 w-48 animate-pulse rounded-[6px] border border-white/15 bg-white/5" />
+                        <span className="rounded-[4px] border border-white/15 bg-[#0F172A]/90 px-3 py-1 text-[12px] font-medium text-white">
+                          Loading interactive 3D assembly...
+                        </span>
+                      </div>
+                    }
+                  >
+                    <StructuralViewport
+                      structureId={plinthModel}
+                      finishId="architectural_concrete"
+                      explodeFactor={plinthExplode}
+                      cameraPreset={plinthPreset}
+                      presetVersion={plinthPresetVersion}
+                      hiddenLayers={{}}
+                      selectedPartKey={selectedPart?.key ?? null}
+                      onSelectPart={setSelectedPart}
+                      onHoverPart={setHoveredPart}
+                    />
+                  </Suspense>
+                ) : (
+                  <div
+                    className="flex h-full w-full flex-col items-center justify-center gap-3"
+                    style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
+                  >
+                    <div className="h-24 w-48 rounded-[6px] border border-white/15 bg-white/5" />
+                    <span className="rounded-[4px] border border-white/15 bg-[#0F172A]/90 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-300">
+                      Scroll near plinth to initialize 3D WebGL
+                    </span>
+                  </div>
+                )}
 
                 {hoveredPart && (
                   <div
@@ -872,7 +961,7 @@ export function HomePage() {
                 )}
               </button>
               {countries.map((c) => {
-                const count = allEngineers.filter((e) => e.countrySlug === c.slug).length;
+                const count = countryCountMap.get(c.slug) ?? 0;
                 if (count === 0) return null;
                 const active = activeCountryFilter === c.slug;
                 return (

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 
 interface MapsKeyState {
@@ -8,10 +8,38 @@ interface MapsKeyState {
 
 const MapsKeyContext = createContext<MapsKeyState>({ apiKey: '', ready: false });
 
+let cachedMapsApiKey: string | null = null;
+let mapsConfigPromise: Promise<string> | null = null;
+
+function fetchMapsApiKey(): Promise<string> {
+  if (cachedMapsApiKey !== null) {
+    return Promise.resolve(cachedMapsApiKey);
+  }
+  if (!mapsConfigPromise) {
+    mapsConfigPromise = fetch('/api/maps-config')
+      .then(async (res) => {
+        if (!res.ok) return { apiKey: '' };
+        return (await res.json()) as { apiKey?: string };
+      })
+      .then((data) => {
+        const key = (data.apiKey || '').trim();
+        cachedMapsApiKey = key;
+        return key;
+      })
+      .catch(() => {
+        // Leave empty; child map displays standard fallback message
+        mapsConfigPromise = null;
+        return '';
+      });
+  }
+  return mapsConfigPromise;
+}
+
 export function MapsKeyProvider({ children }: { children: React.ReactNode }) {
   const envKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
-  const [apiKey, setApiKey] = useState<string>(envKey);
-  const [ready, setReady] = useState<boolean>(Boolean(envKey));
+  const initialKey = envKey || cachedMapsApiKey || '';
+  const [apiKey, setApiKey] = useState<string>(initialKey);
+  const [ready, setReady] = useState<boolean>(Boolean(envKey) || cachedMapsApiKey !== null);
 
   useEffect(() => {
     if (envKey) {
@@ -20,31 +48,29 @@ export function MapsKeyProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (cachedMapsApiKey !== null) {
+      setApiKey(cachedMapsApiKey);
+      setReady(true);
+      return;
+    }
+
     let active = true;
-    fetch('/api/maps-config')
-      .then(async (res) => {
-        if (!res.ok) return { apiKey: '' };
-        return (await res.json()) as { apiKey?: string };
-      })
-      .then((data) => {
-        if (!active) return;
-        setApiKey((data.apiKey || '').trim());
-      })
-      .catch(() => {
-        // Leave empty; child map displays standard fallback message
-      })
-      .finally(() => {
-        if (active) setReady(true);
-      });
+    fetchMapsApiKey().then((resolvedKey) => {
+      if (!active) return;
+      setApiKey(resolvedKey);
+      setReady(true);
+    });
 
     return () => {
       active = false;
     };
   }, [envKey]);
 
+  const contextValue = useMemo<MapsKeyState>(() => ({ apiKey, ready }), [apiKey, ready]);
+
   if (ready && apiKey) {
     return (
-      <MapsKeyContext.Provider value={{ apiKey, ready }}>
+      <MapsKeyContext.Provider value={contextValue}>
         <APIProvider
           apiKey={apiKey}
           libraries={['marker']}
@@ -58,7 +84,7 @@ export function MapsKeyProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <MapsKeyContext.Provider value={{ apiKey, ready }}>
+    <MapsKeyContext.Provider value={contextValue}>
       {children}
     </MapsKeyContext.Provider>
   );

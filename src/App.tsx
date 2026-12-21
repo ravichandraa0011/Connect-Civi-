@@ -1,44 +1,89 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { MotionConfig } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
-import { MapsKeyProvider } from './context/MapsKeyContext.tsx';
 import { AppLink, RouterProvider, useRouter } from './context/RouterContext.tsx';
 import { Layout } from './components/Layout.tsx';
 import { LoadingState } from './components/UiPrimitives.tsx';
 import { HomePage } from './pages/HomePage.tsx';
-import { BrowsePage } from './pages/BrowsePage.tsx';
-import { MapPage } from './pages/MapPage.tsx';
-import { RankingsPage } from './pages/RankingsPage.tsx';
-import { Studio3DPage } from './pages/Studio3DPage.tsx';
-import { AssistantPage } from './pages/AssistantPage.tsx';
-import { EngineerProfilePage, ProjectDetailPage } from './pages/EngineerProfilePage.tsx';
-import {
-  AdminSetupPage,
-  LegalPage,
-  LoginPage,
-  ResetPasswordConfirmPage,
-  ResetPasswordRequestPage,
-  SignupPage,
-  VerifyEmailPage,
-} from './pages/AuthPages.tsx';
-import {
-  ClientAccountPage,
-  EngineerProfileEditPage,
-  EngineerProjectFormPage,
-  EngineerProjectsPage,
-  EngineerVerificationPage,
-} from './pages/AccountPages.tsx';
-import {
-  AdminAuditPage,
-  AdminModerationPage,
-  AdminVerificationDetailPage,
-  AdminVerificationsPage,
-} from './pages/AdminPages.tsx';
-import {
-  HireEngineerPage,
-  RequestDetailPage,
-  RequestsListPage,
-} from './pages/RequestsPages.tsx';
+
+const BrowsePage = lazy(() =>
+  import('./pages/BrowsePage.tsx').then((m) => ({ default: m.BrowsePage }))
+);
+const MapPage = lazy(() =>
+  import('./pages/MapPage.tsx').then((m) => ({ default: m.MapPage }))
+);
+const RankingsPage = lazy(() =>
+  import('./pages/RankingsPage.tsx').then((m) => ({ default: m.RankingsPage }))
+);
+const Studio3DPage = lazy(() =>
+  import('./pages/Studio3DPage.tsx').then((m) => ({ default: m.Studio3DPage }))
+);
+const AssistantPage = lazy(() =>
+  import('./pages/AssistantPage.tsx').then((m) => ({ default: m.AssistantPage }))
+);
+const EngineerProfilePage = lazy(() =>
+  import('./pages/EngineerProfilePage.tsx').then((m) => ({ default: m.EngineerProfilePage }))
+);
+const ProjectDetailPage = lazy(() =>
+  import('./pages/EngineerProfilePage.tsx').then((m) => ({ default: m.ProjectDetailPage }))
+);
+const AdminSetupPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.AdminSetupPage }))
+);
+const LegalPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.LegalPage }))
+);
+const LoginPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.LoginPage }))
+);
+const ResetPasswordConfirmPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.ResetPasswordConfirmPage }))
+);
+const ResetPasswordRequestPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.ResetPasswordRequestPage }))
+);
+const SignupPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.SignupPage }))
+);
+const VerifyEmailPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.VerifyEmailPage }))
+);
+const ClientAccountPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.ClientAccountPage }))
+);
+const EngineerProfileEditPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.EngineerProfileEditPage }))
+);
+const EngineerProjectFormPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.EngineerProjectFormPage }))
+);
+const EngineerProjectsPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.EngineerProjectsPage }))
+);
+const EngineerVerificationPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.EngineerVerificationPage }))
+);
+const AdminAuditPage = lazy(() =>
+  import('./pages/AdminPages.tsx').then((m) => ({ default: m.AdminAuditPage }))
+);
+const AdminModerationPage = lazy(() =>
+  import('./pages/AdminPages.tsx').then((m) => ({ default: m.AdminModerationPage }))
+);
+const AdminVerificationDetailPage = lazy(() =>
+  import('./pages/AdminPages.tsx').then((m) => ({ default: m.AdminVerificationDetailPage }))
+);
+const AdminVerificationsPage = lazy(() =>
+  import('./pages/AdminPages.tsx').then((m) => ({ default: m.AdminVerificationsPage }))
+);
+const HireEngineerPage = lazy(() =>
+  import('./pages/RequestsPages.tsx').then((m) => ({ default: m.HireEngineerPage }))
+);
+const RequestDetailPage = lazy(() =>
+  import('./pages/RequestsPages.tsx').then((m) => ({ default: m.RequestDetailPage }))
+);
+const RequestsListPage = lazy(() =>
+  import('./pages/RequestsPages.tsx').then((m) => ({ default: m.RequestsListPage }))
+);
 
 function RequireAuth({
   roles,
@@ -307,13 +352,13 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AuthProvider>
-        <MapsKeyProvider>
-          <RouterProvider>
-            <Layout>
+        <RouterProvider>
+          <Layout>
+            <Suspense fallback={<LoadingState label="Loading page..." />}>
               <AppRoutes />
-            </Layout>
-          </RouterProvider>
-        </MapsKeyProvider>
+            </Suspense>
+          </Layout>
+        </RouterProvider>
       </AuthProvider>
     </MotionConfig>
   );

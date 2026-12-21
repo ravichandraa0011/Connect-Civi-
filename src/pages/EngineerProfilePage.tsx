@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpRight, Box, Check, Layers, MapPin, Star, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { AppLink, useRouter } from '../context/RouterContext.tsx';
-import { EngineerMap } from '../components/EngineerMap.tsx';
 import {
   EngineerReviewModule,
   type ProfileReviewItem,
   type ReviewEligibility,
 } from '../components/EngineerReviewModule.tsx';
 import { Project3DViewer } from '../components/Project3DViewer.tsx';
+
+const EngineerMap = lazy(() =>
+  import('../components/EngineerMap.tsx').then((m) => ({ default: m.EngineerMap }))
+);
 import {
   LoadingState,
   PrimaryButton,
@@ -131,6 +134,53 @@ export function EngineerProfilePage({ slug }: { slug: string }) {
   const selectedProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
+  );
+
+  const projectMapDataById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        coords: { latitude: number; longitude: number };
+        markers: ReturnType<typeof buildProjectMapMarker>[];
+        center: [number, number];
+        globalMapUrl: string;
+      }
+    >();
+    if (!engineer) return map;
+    for (const proj of projects) {
+      const coords = resolveProjectCoordinates(proj, engineer);
+      const marker = buildProjectMapMarker(proj, engineer);
+      map.set(proj.id, {
+        coords,
+        markers: [marker],
+        center: [coords.latitude, coords.longitude],
+        globalMapUrl: buildProjectGlobalMapUrl(proj),
+      });
+    }
+    return map;
+  }, [projects, engineer]);
+
+  const aboutMapMarkers = useMemo(() => {
+    if (!engineer) return [];
+    return [
+      {
+        id: engineer.id,
+        slug: engineer.slug,
+        fullName: engineer.fullName,
+        avatarUrl: engineer.avatarUrl,
+        cityName: engineer.cityName,
+        countryName: engineer.countryName,
+        score: engineer.score,
+        latitude: engineer.publicLatitude,
+        longitude: engineer.publicLongitude,
+      },
+    ];
+  }, [engineer]);
+
+  const aboutMapCenter = useMemo<[number, number]>(
+    () =>
+      engineer ? [engineer.publicLatitude, engineer.publicLongitude] : [24.0, 15.0],
+    [engineer]
   );
 
   if (loading) return <LoadingState />;
@@ -375,9 +425,19 @@ export function EngineerProfilePage({ slug }: { slug: string }) {
                   projects.length === 1 || (projects.length % 2 === 1 && idx === 0);
                 const showWideSplit =
                   isFeaturedWide && ((is3dOpen && Boolean(proj.model3dType)) || isMapOpen);
-                const projectCoords = resolveProjectCoordinates(proj, engineer);
-                const projectMarker = buildProjectMapMarker(proj, engineer);
-                const globalMapUrl = buildProjectGlobalMapUrl(proj);
+                const projectMapEntry = projectMapDataById.get(proj.id);
+                const projectCoords = projectMapEntry
+                  ? projectMapEntry.coords
+                  : resolveProjectCoordinates(proj, engineer);
+                const projectMarkers = projectMapEntry
+                  ? projectMapEntry.markers
+                  : [buildProjectMapMarker(proj, engineer)];
+                const projectCenter: [number, number] = projectMapEntry
+                  ? projectMapEntry.center
+                  : [projectCoords.latitude, projectCoords.longitude];
+                const globalMapUrl = projectMapEntry
+                  ? projectMapEntry.globalMapUrl
+                  : buildProjectGlobalMapUrl(proj);
                 const locationLabel = [
                   proj.cityName,
                   proj.regionName || engineer.regionName,
@@ -489,6 +549,8 @@ export function EngineerProfilePage({ slug }: { slug: string }) {
                     <img
                       src={resolveProjectMediaUrl(proj.photos[0].storageKey)}
                       alt={proj.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className={`image-zoom w-full object-cover group-hover:scale-[1.03] ${
                         isFeaturedWide && !showWideSplit
@@ -548,14 +610,26 @@ export function EngineerProfilePage({ slug }: { slug: string }) {
                             </AppLink>
                           </div>
                         </div>
-                        <EngineerMap
-                          engineers={[projectMarker]}
-                          center={[projectCoords.latitude, projectCoords.longitude]}
-                          zoom={12}
-                          selectedId={proj.id}
-                          onSelectEngineer={(targetSlug) => navigate(`/engineers/${targetSlug}`)}
-                          heightClass={showWideSplit && !is3dOpen ? 'h-[340px]' : 'h-[220px]'}
-                        />
+                        <Suspense
+                          fallback={
+                            <div
+                              className={`flex w-full items-center justify-center surface-card text-[14px] text-text-2 ${
+                                showWideSplit && !is3dOpen ? 'h-[340px]' : 'h-[220px]'
+                              }`}
+                            >
+                              Loading map...
+                            </div>
+                          }
+                        >
+                          <EngineerMap
+                            engineers={projectMarkers}
+                            center={projectCenter}
+                            zoom={12}
+                            selectedId={proj.id}
+                            onSelectEngineer={(targetSlug) => navigate(`/engineers/${targetSlug}`)}
+                            heightClass={showWideSplit && !is3dOpen ? 'h-[340px]' : 'h-[220px]'}
+                          />
+                        </Suspense>
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -700,25 +774,21 @@ export function EngineerProfilePage({ slug }: { slug: string }) {
             </div>
 
             <div className="surface-card overflow-hidden p-3">
-              <EngineerMap
-                engineers={[
-                  {
-                    id: engineer.id,
-                    slug: engineer.slug,
-                    fullName: engineer.fullName,
-                    avatarUrl: engineer.avatarUrl,
-                    cityName: engineer.cityName,
-                    countryName: engineer.countryName,
-                    score: engineer.score,
-                    latitude: engineer.publicLatitude,
-                    longitude: engineer.publicLongitude,
-                  },
-                ]}
-                center={[engineer.publicLatitude, engineer.publicLongitude]}
-                zoom={11}
-                selectedId={engineer.id}
-                heightClass="h-[340px]"
-              />
+              <Suspense
+                fallback={
+                  <div className="flex h-[340px] w-full items-center justify-center surface-card text-[14px] text-text-2">
+                    Loading map...
+                  </div>
+                }
+              >
+                <EngineerMap
+                  engineers={aboutMapMarkers}
+                  center={aboutMapCenter}
+                  zoom={11}
+                  selectedId={engineer.id}
+                  heightClass="h-[340px]"
+                />
+              </Suspense>
             </div>
           </motion.section>
         )}
@@ -762,8 +832,31 @@ export function ProjectDetailPage({
       .finally(() => setLoading(false));
   }, [slug, projectId]);
 
+  const projectMapInfo = useMemo(() => {
+    if (!data) return null;
+    const coords = resolveProjectCoordinates(data.project, {
+      publicLatitude: data.engineer.publicLatitude ?? 0,
+      publicLongitude: data.engineer.publicLongitude ?? 0,
+    });
+    const marker = buildProjectMapMarker(data.project, {
+      slug: data.engineer.slug,
+      avatarUrl: data.engineer.avatarUrl,
+      regionName: data.project.regionName,
+      countryName: data.project.countryName,
+      publicLatitude: data.engineer.publicLatitude ?? coords.latitude,
+      publicLongitude: data.engineer.publicLongitude ?? coords.longitude,
+      score: data.engineer.score ?? 9.0,
+    });
+    return {
+      coords,
+      markers: [marker],
+      center: [coords.latitude, coords.longitude] as [number, number],
+      globalMapUrl: buildProjectGlobalMapUrl(data.project),
+    };
+  }, [data]);
+
   if (loading) return <LoadingState />;
-  if (error || !data) {
+  if (error || !data || !projectMapInfo) {
     return (
       <div className="surface-card max-w-[540px] space-y-4 p-7 md:p-8">
         <div className="section-kicker">Project Record</div>
@@ -778,20 +871,7 @@ export function ProjectDetailPage({
     );
   }
 
-  const coords = resolveProjectCoordinates(data.project, {
-    publicLatitude: data.engineer.publicLatitude ?? 0,
-    publicLongitude: data.engineer.publicLongitude ?? 0,
-  });
-  const marker = buildProjectMapMarker(data.project, {
-    slug: data.engineer.slug,
-    avatarUrl: data.engineer.avatarUrl,
-    regionName: data.project.regionName,
-    countryName: data.project.countryName,
-    publicLatitude: data.engineer.publicLatitude ?? coords.latitude,
-    publicLongitude: data.engineer.publicLongitude ?? coords.longitude,
-    score: data.engineer.score ?? 9.0,
-  });
-  const globalMapUrl = buildProjectGlobalMapUrl(data.project);
+  const { coords, markers, center, globalMapUrl } = projectMapInfo;
 
   return (
     <div className="space-y-10 md:space-y-12">
@@ -860,6 +940,8 @@ export function ProjectDetailPage({
             <img
               src={resolveProjectMediaUrl(data.photos[0].storageKey)}
               alt={data.project.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="aspect-[4/3] w-full rounded-[6px] border border-border bg-surface object-cover"
             />
@@ -888,6 +970,8 @@ export function ProjectDetailPage({
                   key={photo.id}
                   src={resolveProjectMediaUrl(photo.storageKey)}
                   alt={data.project.title}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className={`w-full rounded-[6px] border border-border bg-surface object-cover ${
                     data.photos.length === 1 ? 'aspect-[16/9] max-h-[540px]' : 'aspect-[4/3]'
@@ -920,14 +1004,22 @@ export function ProjectDetailPage({
             </AppLink>
           </div>
         </div>
-        <EngineerMap
-          engineers={[marker]}
-          center={[coords.latitude, coords.longitude]}
-          zoom={12}
-          selectedId={data.project.id}
-          onSelectEngineer={(targetSlug) => navigate(`/engineers/${targetSlug}`)}
-          heightClass="h-[280px]"
-        />
+        <Suspense
+          fallback={
+            <div className="flex h-[280px] w-full items-center justify-center surface-card text-[14px] text-text-2">
+              Loading map...
+            </div>
+          }
+        >
+          <EngineerMap
+            engineers={markers}
+            center={center}
+            zoom={12}
+            selectedId={data.project.id}
+            onSelectEngineer={(targetSlug) => navigate(`/engineers/${targetSlug}`)}
+            heightClass="h-[280px]"
+          />
+        </Suspense>
       </section>
     </div>
   );

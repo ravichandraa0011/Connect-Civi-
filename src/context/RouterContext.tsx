@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 interface RouterContextValue {
   pathname: string;
@@ -42,17 +42,23 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const searchParams = new URLSearchParams(locationState.search);
+  const searchParams = useMemo(
+    () => new URLSearchParams(locationState.search),
+    [locationState.search]
+  );
+
+  const contextValue = useMemo<RouterContextValue>(
+    () => ({
+      pathname: locationState.pathname,
+      search: locationState.search,
+      searchParams,
+      navigate,
+    }),
+    [locationState.pathname, locationState.search, searchParams, navigate]
+  );
 
   return (
-    <RouterContext.Provider
-      value={{
-        pathname: locationState.pathname,
-        search: locationState.search,
-        searchParams,
-        navigate,
-      }}
-    >
+    <RouterContext.Provider value={contextValue}>
       {children}
     </RouterContext.Provider>
   );

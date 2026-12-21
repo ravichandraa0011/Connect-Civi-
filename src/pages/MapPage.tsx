@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, MapPin, Sparkles } from 'lucide-react';
 import { AppLink, useRouter } from '../context/RouterContext.tsx';
 import { EngineerMap } from '../components/EngineerMap.tsx';
@@ -63,6 +63,22 @@ export function MapPage() {
   const [groundingEngineer, setGroundingEngineer] = useState<EngineerMapItem | null>(null);
   const [groundingError, setGroundingError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const mapEngineers = useMemo(
+    () =>
+      engineers.map((e) => ({
+        id: e.id,
+        slug: e.slug,
+        fullName: e.fullName,
+        avatarUrl: e.avatarUrl,
+        cityName: e.cityName,
+        countryName: e.countryName,
+        score: e.score,
+        latitude: e.publicLatitude,
+        longitude: e.publicLongitude,
+      })),
+    [engineers]
+  );
 
   useEffect(() => {
     let active = true;
@@ -268,17 +284,7 @@ export function MapPage() {
           <div className="space-y-6 lg:col-span-7">
             <div className="overflow-hidden rounded-[6px] border border-border">
               <EngineerMap
-                engineers={engineers.map((e) => ({
-                  id: e.id,
-                  slug: e.slug,
-                  fullName: e.fullName,
-                  avatarUrl: e.avatarUrl,
-                  cityName: e.cityName,
-                  countryName: e.countryName,
-                  score: e.score,
-                  latitude: e.publicLatitude,
-                  longitude: e.publicLongitude,
-                }))}
+                engineers={mapEngineers}
                 center={mapCenter}
                 zoom={mapZoom}
                 selectedId={selectedId}
