@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import { and, eq, gte, isNull } from 'drizzle-orm';
+import { and, count, eq, gte, isNull } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { cities, emailTokens, engineerProfiles, users } from '../db/schema.ts';
 import {
@@ -331,8 +331,8 @@ router.post('/resend-verification', requireAuth, async (req: AuthedRequest, res)
     }
 
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const recentTokens = await db
-      .select({ id: emailTokens.id })
+    const [recentTokenAgg] = await db
+      .select({ value: count() })
       .from(emailTokens)
       .where(
         and(
@@ -342,7 +342,7 @@ router.post('/resend-verification', requireAuth, async (req: AuthedRequest, res)
         )
       );
 
-    if (recentTokens.length >= 3) {
+    if (Number(recentTokenAgg?.value ?? 0) >= 3) {
       res.status(429).json({
         error: 'Verification links are limited to 3 per hour. Wait before requesting another.',
       });

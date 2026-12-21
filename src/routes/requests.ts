@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import { and, asc, desc, eq, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   cities,
@@ -154,9 +154,14 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
       new Set(rows.flatMap((r) => [r.clientId, r.engineerUserId]))
     );
     const nameMap = new Map<string, string>();
-    for (const uid of userIds) {
-      const [u] = await db.select({ id: users.id, fullName: users.fullName }).from(users).where(eq(users.id, uid));
-      if (u) nameMap.set(u.id, u.fullName);
+    if (userIds.length > 0) {
+      const userRows = await db
+        .select({ id: users.id, fullName: users.fullName })
+        .from(users)
+        .where(inArray(users.id, userIds));
+      for (const u of userRows) {
+        nameMap.set(u.id, u.fullName);
+      }
     }
 
     res.json({
@@ -200,29 +205,38 @@ router.get('/:id', requireAuth, async (req: AuthedRequest, res) => {
       return;
     }
 
-    const [clientUser] = await db.select().from(users).where(eq(users.id, row.clientId));
-    const [engineerUser] = engineer
-      ? await db.select().from(users).where(eq(users.id, engineer.userId))
-      : [undefined];
-    const [city] = await db.select().from(cities).where(eq(cities.id, row.cityId));
+    const userSelect = {
+      id: users.id,
+      fullName: users.fullName,
+      email: users.email,
+      phone: users.phone,
+    };
 
-    const thread = await db
-      .select({
-        id: messages.id,
-        senderId: messages.senderId,
-        body: messages.body,
-        createdAt: messages.createdAt,
-        senderName: users.fullName,
-      })
-      .from(messages)
-      .innerJoin(users, eq(messages.senderId, users.id))
-      .where(eq(messages.requestId, row.id))
-      .orderBy(asc(messages.createdAt));
+    const [clientRows, engineerUserRows, cityRows, thread, existingReviewRows] = await Promise.all([
+      db.select(userSelect).from(users).where(eq(users.id, row.clientId)),
+      engineer
+        ? db.select(userSelect).from(users).where(eq(users.id, engineer.userId))
+        : Promise.resolve([]),
+      db.select().from(cities).where(eq(cities.id, row.cityId)),
+      db
+        .select({
+          id: messages.id,
+          senderId: messages.senderId,
+          body: messages.body,
+          createdAt: messages.createdAt,
+          senderName: users.fullName,
+        })
+        .from(messages)
+        .innerJoin(users, eq(messages.senderId, users.id))
+        .where(eq(messages.requestId, row.id))
+        .orderBy(asc(messages.createdAt)),
+      db.select().from(reviews).where(eq(reviews.requestId, row.id)),
+    ]);
 
-    const [existingReview] = await db
-      .select()
-      .from(reviews)
-      .where(eq(reviews.requestId, row.id));
+    const clientUser = clientRows[0];
+    const engineerUser = engineerUserRows[0];
+    const city = cityRows[0];
+    const existingReview = existingReviewRows[0];
 
     const showContact = canViewContactDetails(row.status as HireRequestStatus);
 

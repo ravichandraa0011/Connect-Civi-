@@ -194,7 +194,18 @@ async function resolveAuthUserFromHeader(authHeader?: string): Promise<SessionUs
   const localPayload = verifyLocalSessionToken(token);
   if (localPayload) {
     const [user] = await db
-      .select()
+      .select({
+        id: users.id,
+        uid: users.uid,
+        email: users.email,
+        role: users.role,
+        fullName: users.fullName,
+        phone: users.phone,
+        avatarUrl: users.avatarUrl,
+        emailVerifiedAt: users.emailVerifiedAt,
+        suspendedAt: users.suspendedAt,
+        deletedAt: users.deletedAt,
+      })
       .from(users)
       .where(eq(users.id, localPayload.userId));
     if (!user || user.deletedAt || user.suspendedAt) {

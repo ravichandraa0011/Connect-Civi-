@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import express from 'express';
-import { and, desc, eq, gte, isNull, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   auditLogs,
@@ -134,17 +133,30 @@ router.get('/licenses/:documentId/file', async (req, res) => {
     }
 
     const filePath = resolveSafeStoragePath(PRIVATE_LICENSE_STORAGE_DIR, doc.storageKey);
-    if (!filePath || !fs.existsSync(filePath)) {
+    if (!filePath) {
       res.status(404).json({ error: 'License file missing from storage.' });
       return;
     }
 
-    res.setHeader('Content-Type', doc.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${doc.originalFileName.replace(/[^A-Za-z0-9._-]/g, '_')}"`
+    res.sendFile(
+      filePath,
+      {
+        headers: {
+          'Content-Type': doc.mimeType,
+          'Content-Disposition': `inline; filename="${doc.originalFileName.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
+        },
+      },
+      (err) => {
+        if (!err || res.headersSent) return;
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') {
+          res.status(404).json({ error: 'License file missing from storage.' });
+        } else {
+          console.error('GET /api/admin/licenses/:documentId/file failed:', err);
+          res.status(500).json({ error: 'Unable to serve license file.' });
+        }
+      }
     );
-    res.sendFile(filePath);
   } catch (err) {
     console.error('GET /api/admin/licenses/:documentId/file failed:', err);
     res.status(500).json({ error: 'Unable to serve license file.' });
@@ -361,14 +373,24 @@ router.get('/moderation', async (_req, res) => {
       .where(and(eq(projects.approvalStatus, 'PENDING'), isNull(projects.deletedAt)))
       .orderBy(desc(projects.createdAt));
 
-    const pendingProjects = [];
-    for (const p of pendingProjectsRaw) {
-      const photos = await db
-        .select()
-        .from(projectPhotos)
-        .where(eq(projectPhotos.projectId, p.id));
-      pendingProjects.push({ ...p, photos });
+    const pendingProjectIds = pendingProjectsRaw.map((p) => p.id);
+    const allPendingPhotos =
+      pendingProjectIds.length > 0
+        ? await db
+            .select()
+            .from(projectPhotos)
+            .where(inArray(projectPhotos.projectId, pendingProjectIds))
+        : [];
+    const photosByProject = new Map<string, typeof allPendingPhotos>();
+    for (const ph of allPendingPhotos) {
+      const list = photosByProject.get(ph.projectId) ?? [];
+      list.push(ph);
+      photosByProject.set(ph.projectId, list);
     }
+    const pendingProjects = pendingProjectsRaw.map((p) => ({
+      ...p,
+      photos: photosByProject.get(p.id) ?? [],
+    }));
 
     const duplicateFlagged = pendingProjects.filter((p) =>
       p.flags.includes('DUPLICATE_PHOTO')
@@ -773,49 +795,60 @@ router.post('/import-csv', async (req: AuthedRequest, res) => {
     const now = new Date();
     const nextYear = new Date(now.getFullYear() + 2, 5, 30);
     let importedCount = 0;
+    const regionCache = new Map<string, typeof regions.$inferSelect>();
+    const cityCache = new Map<string, typeof cities.$inferSelect>();
 
     for (let idx = 0; idx < result.records.length; idx++) {
       const rec = result.records[idx];
       const stateSlug = slugify(rec.State) || 'region';
       const citySlug = slugify(rec.City) || 'city';
 
-      let [region] = await db
-        .select()
-        .from(regions)
-        .where(and(eq(regions.countryId, country.id), eq(regions.slug, stateSlug)));
+      let region = regionCache.get(stateSlug);
       if (!region) {
         [region] = await db
-          .insert(regions)
-          .values({
-            id: `region-${stateSlug}-${crypto.randomUUID().slice(0, 4)}`,
-            countryId: country.id,
-            name: rec.State,
-            slug: stateSlug,
-          })
-          .returning();
+          .select()
+          .from(regions)
+          .where(and(eq(regions.countryId, country.id), eq(regions.slug, stateSlug)));
+        if (!region) {
+          [region] = await db
+            .insert(regions)
+            .values({
+              id: `region-${stateSlug}-${crypto.randomUUID().slice(0, 4)}`,
+              countryId: country.id,
+              name: rec.State,
+              slug: stateSlug,
+            })
+            .returning();
+        }
+        regionCache.set(stateSlug, region);
       }
 
-      let [city] = await db
-        .select()
-        .from(cities)
-        .where(and(eq(cities.regionId, region.id), eq(cities.slug, citySlug)));
+      const cityCacheKey = `${region.id}:${citySlug}`;
+      let city = cityCache.get(cityCacheKey);
       if (!city) {
-        const knownCoords = KNOWN_CITY_COORDINATES[citySlug];
-        const fallbackLat = country.isoCode === 'IN' ? 20.5937 : 39.8283;
-        const fallbackLng = country.isoCode === 'IN' ? 78.9629 : -98.5795;
-        city = (
-          await db
-            .insert(cities)
-            .values({
-              id: `city-${citySlug}-${crypto.randomUUID().slice(0, 4)}`,
-              regionId: region.id,
-              name: rec.City,
-              slug: citySlug,
-              latitude: knownCoords ? knownCoords[0] : fallbackLat,
-              longitude: knownCoords ? knownCoords[1] : fallbackLng,
-            })
-            .returning()
-        )[0];
+        [city] = await db
+          .select()
+          .from(cities)
+          .where(and(eq(cities.regionId, region.id), eq(cities.slug, citySlug)));
+        if (!city) {
+          const knownCoords = KNOWN_CITY_COORDINATES[citySlug];
+          const fallbackLat = country.isoCode === 'IN' ? 20.5937 : 39.8283;
+          const fallbackLng = country.isoCode === 'IN' ? 78.9629 : -98.5795;
+          city = (
+            await db
+              .insert(cities)
+              .values({
+                id: `city-${citySlug}-${crypto.randomUUID().slice(0, 4)}`,
+                regionId: region.id,
+                name: rec.City,
+                slug: citySlug,
+                latitude: knownCoords ? knownCoords[0] : fallbackLat,
+                longitude: knownCoords ? knownCoords[1] : fallbackLng,
+              })
+              .returning()
+          )[0];
+        }
+        cityCache.set(cityCacheKey, city);
       }
 
       const email = rec.Email.toLowerCase();

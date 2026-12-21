@@ -7,10 +7,14 @@ export const PUBLIC_PROJECT_STORAGE_DIR = path.resolve(process.cwd(), 'storage',
 export const PUBLIC_AVATAR_STORAGE_DIR = path.resolve(process.cwd(), 'storage', 'public', 'avatars');
 export const PRIVATE_LICENSE_STORAGE_DIR = path.resolve(process.cwd(), 'storage', 'private', 'licenses');
 
+let dirsEnsured = false;
+
 export function ensureStorageDirectories(): void {
+  if (dirsEnsured) return;
   fs.mkdirSync(PUBLIC_PROJECT_STORAGE_DIR, { recursive: true });
   fs.mkdirSync(PUBLIC_AVATAR_STORAGE_DIR, { recursive: true });
   fs.mkdirSync(PRIVATE_LICENSE_STORAGE_DIR, { recursive: true });
+  dirsEnsured = true;
 }
 
 export function resolveSafeStoragePath(baseDir: string, storageKey: string): string | null {

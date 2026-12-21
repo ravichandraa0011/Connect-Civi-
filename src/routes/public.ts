@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import express from 'express';
-import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   cities,
@@ -24,7 +23,11 @@ import {
   PUBLIC_PROJECT_STORAGE_DIR,
   resolveSafeStoragePath,
 } from '../lib/media.ts';
-import { recalculateAllRankings, recalculateEngineerPublishingAndScore } from '../lib/recalculate.ts';
+import {
+  recalculateAllRankings,
+  recalculateEngineerPublishingAndScore,
+  registerDirectoryCacheInvalidator,
+} from '../lib/recalculate.ts';
 import { validateReviewDraft } from '../lib/reviews.ts';
 import { ensureDemoDataSeeded } from '../lib/seed.ts';
 
@@ -32,93 +35,111 @@ const router = express.Router();
 
 let lastNominatimCallMs = 0;
 
-async function buildDirectoryData() {
+const DIRECTORY_CACHE_TTL_MS = 30_000;
+
+async function loadDirectoryData() {
   await ensureDemoDataSeeded();
 
-  const allCountries = await db.select().from(countries).orderBy(asc(countries.name));
-  const allRegions = await db.select().from(regions).orderBy(asc(regions.name));
-  const allCities = await db.select().from(cities).orderBy(asc(cities.name));
-
-  const publishedRows = await db
-    .select({
-      id: engineerProfiles.id,
-      userId: engineerProfiles.userId,
-      fullName: users.fullName,
-      avatarUrl: users.avatarUrl,
-      slug: engineerProfiles.slug,
-      engineerCode: engineerProfiles.engineerCode,
-      headline: engineerProfiles.headline,
-      bio: engineerProfiles.bio,
-      yearsExperience: engineerProfiles.yearsExperience,
-      specialties: engineerProfiles.specialties,
-      primaryCityId: engineerProfiles.primaryCityId,
-      publicLatitude: engineerProfiles.publicLatitude,
-      publicLongitude: engineerProfiles.publicLongitude,
-      verificationStatus: engineerProfiles.verificationStatus,
-      score: engineerProfiles.score,
-      scoreYesterday: engineerProfiles.scoreYesterday,
-      rankCity: engineerProfiles.rankCity,
-      rankRegion: engineerProfiles.rankRegion,
-      rankCountry: engineerProfiles.rankCountry,
-      rankWorld: engineerProfiles.rankWorld,
-      cityName: cities.name,
-      citySlug: cities.slug,
-      regionId: regions.id,
-      regionName: regions.name,
-      regionSlug: regions.slug,
-      countryId: countries.id,
-      countryName: countries.name,
-      countrySlug: countries.slug,
-      countryIso: countries.isoCode,
-    })
-    .from(engineerProfiles)
-    .innerJoin(users, eq(engineerProfiles.userId, users.id))
-    .innerJoin(cities, eq(engineerProfiles.primaryCityId, cities.id))
-    .innerJoin(regions, eq(cities.regionId, regions.id))
-    .innerJoin(countries, eq(regions.countryId, countries.id))
-    .where(and(eq(engineerProfiles.isPublished, true), isNull(users.deletedAt)))
-    .orderBy(desc(engineerProfiles.score), asc(users.fullName));
-
-  const allReviews = await db
-    .select({
-      engineerId: reviews.engineerId,
-      rating: reviews.rating,
-    })
-    .from(reviews)
-    .where(eq(reviews.visibility, 'VISIBLE'));
+  const [
+    allCountries,
+    allRegions,
+    allCities,
+    publishedRows,
+    reviewStatsRows,
+    allApprovedProjects,
+    serviceCityRows,
+  ] = await Promise.all([
+    db.select().from(countries).orderBy(asc(countries.name)),
+    db.select().from(regions).orderBy(asc(regions.name)),
+    db.select().from(cities).orderBy(asc(cities.name)),
+    db
+      .select({
+        id: engineerProfiles.id,
+        userId: engineerProfiles.userId,
+        fullName: users.fullName,
+        avatarUrl: users.avatarUrl,
+        slug: engineerProfiles.slug,
+        engineerCode: engineerProfiles.engineerCode,
+        headline: engineerProfiles.headline,
+        bio: engineerProfiles.bio,
+        yearsExperience: engineerProfiles.yearsExperience,
+        specialties: engineerProfiles.specialties,
+        primaryCityId: engineerProfiles.primaryCityId,
+        publicLatitude: engineerProfiles.publicLatitude,
+        publicLongitude: engineerProfiles.publicLongitude,
+        verificationStatus: engineerProfiles.verificationStatus,
+        score: engineerProfiles.score,
+        scoreYesterday: engineerProfiles.scoreYesterday,
+        rankCity: engineerProfiles.rankCity,
+        rankRegion: engineerProfiles.rankRegion,
+        rankCountry: engineerProfiles.rankCountry,
+        rankWorld: engineerProfiles.rankWorld,
+        cityName: cities.name,
+        citySlug: cities.slug,
+        regionId: regions.id,
+        regionName: regions.name,
+        regionSlug: regions.slug,
+        countryId: countries.id,
+        countryName: countries.name,
+        countrySlug: countries.slug,
+        countryIso: countries.isoCode,
+      })
+      .from(engineerProfiles)
+      .innerJoin(users, eq(engineerProfiles.userId, users.id))
+      .innerJoin(cities, eq(engineerProfiles.primaryCityId, cities.id))
+      .innerJoin(regions, eq(cities.regionId, regions.id))
+      .innerJoin(countries, eq(regions.countryId, countries.id))
+      .where(and(eq(engineerProfiles.isPublished, true), isNull(users.deletedAt)))
+      .orderBy(desc(engineerProfiles.score), asc(users.fullName)),
+    db
+      .select({
+        engineerId: reviews.engineerId,
+        cnt: count(),
+        sum: sql<number>`coalesce(sum(${reviews.rating}), 0)`,
+      })
+      .from(reviews)
+      .where(eq(reviews.visibility, 'VISIBLE'))
+      .groupBy(reviews.engineerId),
+    db
+      .select({
+        id: projects.id,
+        engineerId: projects.engineerId,
+        kind: projects.kind,
+        title: projects.title,
+        model3dType: projects.model3dType,
+      })
+      .from(projects)
+      .where(and(eq(projects.approvalStatus, 'APPROVED'), isNull(projects.deletedAt)))
+      .orderBy(desc(projects.year), desc(projects.createdAt)),
+    db.select().from(engineerServiceCities),
+  ]);
 
   const reviewStats = new Map<string, { count: number; sum: number }>();
-  for (const r of allReviews) {
-    const prev = reviewStats.get(r.engineerId) ?? { count: 0, sum: 0 };
-    reviewStats.set(r.engineerId, { count: prev.count + 1, sum: prev.sum + r.rating });
+  for (const r of reviewStatsRows) {
+    reviewStats.set(r.engineerId, { count: Number(r.cnt), sum: Number(r.sum) });
   }
 
-  const allApprovedProjects = await db
-    .select({
-      id: projects.id,
-      engineerId: projects.engineerId,
-      kind: projects.kind,
-      title: projects.title,
-      model3dType: projects.model3dType,
-    })
-    .from(projects)
-    .where(and(eq(projects.approvalStatus, 'APPROVED'), isNull(projects.deletedAt)))
-    .orderBy(desc(projects.year), desc(projects.createdAt));
-
-  const allProjectPhotos = await db
-    .select({
-      projectId: projectPhotos.projectId,
-      storageKey: projectPhotos.storageKey,
-      sortOrder: projectPhotos.sortOrder,
-    })
-    .from(projectPhotos)
-    .orderBy(asc(projectPhotos.sortOrder));
+  const approvedProjectIds = allApprovedProjects.map((p) => p.id);
+  const firstPhotoRows =
+    approvedProjectIds.length > 0
+      ? await db
+          .selectDistinctOn([projectPhotos.projectId], {
+            projectId: projectPhotos.projectId,
+            storageKey: projectPhotos.storageKey,
+          })
+          .from(projectPhotos)
+          .where(
+            and(
+              inArray(projectPhotos.projectId, approvedProjectIds),
+              ne(projectPhotos.storageKey, '')
+            )
+          )
+          .orderBy(projectPhotos.projectId, asc(projectPhotos.sortOrder))
+      : [];
 
   const firstPhotoByProject = new Map<string, string>();
-  for (const ph of allProjectPhotos) {
-    if (!firstPhotoByProject.has(ph.projectId) && ph.storageKey) {
-      firstPhotoByProject.set(ph.projectId, ph.storageKey);
-    }
+  for (const ph of firstPhotoRows) {
+    firstPhotoByProject.set(ph.projectId, ph.storageKey);
   }
 
   const projectCounts = new Map<string, number>();
@@ -143,13 +164,14 @@ async function buildDirectoryData() {
     }
   }
 
-  const serviceCityRows = await db.select().from(engineerServiceCities);
   const serviceCitiesMap = new Map<string, string[]>();
   for (const sc of serviceCityRows) {
     const arr = serviceCitiesMap.get(sc.engineerId) ?? [];
     arr.push(sc.cityId);
     serviceCitiesMap.set(sc.engineerId, arr);
   }
+
+  const searchByEngineerId = new Map<string, { haystack: string; codeAlpha: string }>();
 
   const engineers = publishedRows.map((row) => {
     const stats = reviewStats.get(row.id) ?? { count: 0, sum: 0 };
@@ -163,6 +185,13 @@ async function buildDirectoryData() {
         ? rawKey
         : `/api/media/projects/${rawKey}`
       : null;
+    const notableWork = primaryProjectTitle.get(row.id) ?? row.headline;
+    const code = (row.engineerCode || '').toLowerCase();
+    const codeAlpha = code.replace(/[^a-z0-9]/g, '');
+    searchByEngineerId.set(row.id, {
+      codeAlpha,
+      haystack: `${row.fullName} ${code} ${codeAlpha} ${row.headline} ${notableWork} ${row.cityName} ${row.regionName} ${row.countryName} ${row.specialties.join(' ')}`.toLowerCase(),
+    });
     return {
       ...row,
       score: Number(row.score),
@@ -171,7 +200,7 @@ async function buildDirectoryData() {
       averageRating: avgRating,
       projectCount: projectCounts.get(row.id) ?? 0,
       builtCount: builtCounts.get(row.id) ?? 0,
-      notableWork: primaryProjectTitle.get(row.id) ?? row.headline,
+      notableWork,
       has3dModel: Boolean(primaryModel3d.get(row.id)),
       primaryProjectId: primaryProjectId.get(row.id) ?? null,
       primaryModel3dType: primaryModel3d.get(row.id) ?? null,
@@ -185,7 +214,48 @@ async function buildDirectoryData() {
     regions: allRegions,
     cities: allCities,
     engineers,
+    searchByEngineerId,
   };
+}
+
+type DirectoryData = Awaited<ReturnType<typeof loadDirectoryData>>;
+let directoryCache: { data: DirectoryData; expiresAt: number } | null = null;
+let directoryInFlight: Promise<DirectoryData> | null = null;
+let directoryCacheVersion = 0;
+
+export function invalidateDirectoryCache(): void {
+  directoryCacheVersion += 1;
+  directoryCache = null;
+  directoryInFlight = null;
+}
+
+registerDirectoryCacheInvalidator(invalidateDirectoryCache);
+
+async function buildDirectoryData(): Promise<DirectoryData> {
+  const now = Date.now();
+  if (directoryCache && directoryCache.expiresAt > now) {
+    return directoryCache.data;
+  }
+  if (directoryInFlight) {
+    return directoryInFlight;
+  }
+
+  const versionAtStart = directoryCacheVersion;
+  const promise = loadDirectoryData()
+    .then((data) => {
+      if (directoryCacheVersion === versionAtStart) {
+        directoryCache = { data, expiresAt: Date.now() + DIRECTORY_CACHE_TTL_MS };
+      }
+      return data;
+    })
+    .finally(() => {
+      if (directoryInFlight === promise) {
+        directoryInFlight = null;
+      }
+    });
+
+  directoryInFlight = promise;
+  return promise;
 }
 
 router.get('/maps-config', (_req, res) => {
@@ -193,6 +263,7 @@ router.get('/maps-config', (_req, res) => {
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
     '';
+  res.setHeader('Cache-Control', 'public, max-age=3600');
   res.json({ apiKey });
 });
 
@@ -211,6 +282,7 @@ router.get('/locations', async (_req, res) => {
       countryCounts.set(eng.countryId, (countryCounts.get(eng.countryId) ?? 0) + 1);
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
     res.json({
       countries: cList.map((c) => ({ ...c, engineerCount: countryCounts.get(c.id) ?? 0 })),
       regions: rList.map((r) => ({ ...r, engineerCount: regionCounts.get(r.id) ?? 0 })),
@@ -226,6 +298,7 @@ router.get('/home', async (_req, res) => {
   try {
     const { countries: cList, regions: rList, cities: cityList, engineers } =
       await buildDirectoryData();
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
     res.json({
       countries: cList,
       regions: rList,
@@ -248,34 +321,43 @@ router.get('/browse', async (req, res) => {
     const specialty = typeof req.query.specialty === 'string' ? req.query.specialty : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : undefined;
 
-    const { countries: cList, regions: rList, cities: cityList, engineers } =
-      await buildDirectoryData();
+    const {
+      countries: cList,
+      regions: rList,
+      cities: cityList,
+      engineers,
+      searchByEngineerId,
+    } = await buildDirectoryData();
+
+    const matchedCity = citySlug
+      ? cityList.find(
+          (c) =>
+            c.slug === citySlug &&
+            rList.some((r) => r.id === c.regionId && (!regionSlug || r.slug === regionSlug))
+        ) ?? null
+      : null;
+
+    const queryTerms = q ? q.split(/\s+/).filter(Boolean) : [];
 
     const filteredEngineers = engineers.filter((eng) => {
       if (countrySlug && eng.countrySlug !== countrySlug) return false;
       if (regionSlug && eng.regionSlug !== regionSlug) return false;
       if (citySlug) {
-        const matchedCity = cityList.find(
-          (c) => c.slug === citySlug && rList.some((r) => r.id === c.regionId && (!regionSlug || r.slug === regionSlug))
-        );
         if (!matchedCity) return false;
         if (eng.primaryCityId !== matchedCity.id && !eng.serviceCityIds.includes(matchedCity.id)) {
           return false;
         }
       }
       if (specialty && !eng.specialties.includes(specialty)) return false;
-      if (q) {
-        const queryTerms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        if (queryTerms.length > 0) {
-          const code = (eng.engineerCode || '').toLowerCase();
-          const codeAlpha = code.replace(/[^a-z0-9]/g, '');
-          const hay = `${eng.fullName} ${code} ${codeAlpha} ${eng.headline} ${eng.notableWork || ''} ${eng.cityName} ${eng.regionName} ${eng.countryName} ${eng.specialties.join(' ')}`.toLowerCase();
-          const matches = queryTerms.every((term) => {
-            const termAlpha = term.replace(/[^a-z0-9]/g, '');
-            return hay.includes(term) || (termAlpha.length > 1 && codeAlpha.includes(termAlpha));
-          });
-          if (!matches) return false;
-        }
+      if (queryTerms.length > 0) {
+        const entry = searchByEngineerId.get(eng.id);
+        const hay = entry?.haystack ?? '';
+        const codeAlpha = entry?.codeAlpha ?? '';
+        const matches = queryTerms.every((term) => {
+          const termAlpha = term.replace(/[^a-z0-9]/g, '');
+          return hay.includes(term) || (termAlpha.length > 1 && codeAlpha.includes(termAlpha));
+        });
+        if (!matches) return false;
       }
       return true;
     });
@@ -290,6 +372,7 @@ router.get('/browse', async (req, res) => {
       cityCounts.set(eng.primaryCityId, (cityCounts.get(eng.primaryCityId) ?? 0) + 1);
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
     res.json({
       countries: cList.map((c) => ({ ...c, engineerCount: countryCounts.get(c.id) ?? 0 })),
       regions: rList.map((r) => ({ ...r, engineerCount: regionCounts.get(r.id) ?? 0 })),
@@ -367,6 +450,10 @@ router.get('/rankings', optionalAuth, async (req: AuthedRequest, res) => {
       }
     }
 
+    res.setHeader(
+      'Cache-Control',
+      req.authUser ? 'private, no-cache' : 'public, max-age=30, stale-while-revalidate=60'
+    );
     res.json({
       scope,
       activeFilterId,
@@ -432,96 +519,118 @@ router.get('/engineers/:slug', optionalAuth, async (req: AuthedRequest, res) => 
       return;
     }
 
-    const serviceRows = await db
-      .select({ id: cities.id, name: cities.name, slug: cities.slug })
-      .from(engineerServiceCities)
-      .innerJoin(cities, eq(engineerServiceCities.cityId, cities.id))
-      .where(eq(engineerServiceCities.engineerId, row.id));
-
-    const projectRows = await db
-      .select({
-        id: projects.id,
-        kind: projects.kind,
-        title: projects.title,
-        description: projects.description,
-        projectType: projects.projectType,
-        year: projects.year,
-        cityId: projects.cityId,
-        cityName: cities.name,
-        citySlug: cities.slug,
-        regionName: regions.name,
-        countryName: countries.name,
-        countrySlug: countries.slug,
-        latitude: cities.latitude,
-        longitude: cities.longitude,
-        model3dType: projects.model3dType,
-      })
-      .from(projects)
-      .innerJoin(cities, eq(projects.cityId, cities.id))
-      .innerJoin(regions, eq(cities.regionId, regions.id))
-      .innerJoin(countries, eq(regions.countryId, countries.id))
-      .where(
-        and(
-          eq(projects.engineerId, row.id),
-          eq(projects.approvalStatus, 'APPROVED'),
-          isNull(projects.deletedAt)
+    const [serviceRows, projectRows, reviewRows, completedAgg] = await Promise.all([
+      db
+        .select({ id: cities.id, name: cities.name, slug: cities.slug })
+        .from(engineerServiceCities)
+        .innerJoin(cities, eq(engineerServiceCities.cityId, cities.id))
+        .where(eq(engineerServiceCities.engineerId, row.id)),
+      db
+        .select({
+          id: projects.id,
+          kind: projects.kind,
+          title: projects.title,
+          description: projects.description,
+          projectType: projects.projectType,
+          year: projects.year,
+          cityId: projects.cityId,
+          cityName: cities.name,
+          citySlug: cities.slug,
+          regionName: regions.name,
+          countryName: countries.name,
+          countrySlug: countries.slug,
+          latitude: cities.latitude,
+          longitude: cities.longitude,
+          model3dType: projects.model3dType,
+        })
+        .from(projects)
+        .innerJoin(cities, eq(projects.cityId, cities.id))
+        .innerJoin(regions, eq(cities.regionId, regions.id))
+        .innerJoin(countries, eq(regions.countryId, countries.id))
+        .where(
+          and(
+            eq(projects.engineerId, row.id),
+            eq(projects.approvalStatus, 'APPROVED'),
+            isNull(projects.deletedAt)
+          )
         )
-      )
-      .orderBy(desc(projects.year), desc(projects.createdAt));
+        .orderBy(desc(projects.year), desc(projects.createdAt)),
+      db
+        .select({
+          id: reviews.id,
+          requestId: reviews.requestId,
+          rating: reviews.rating,
+          text: reviews.text,
+          createdAt: reviews.createdAt,
+          clientName: users.fullName,
+          clientAvatarUrl: users.avatarUrl,
+          projectType: hireRequests.projectType,
+          projectCityName: cities.name,
+          projectCompletedAt: hireRequests.completedAt,
+          engagementDescription: hireRequests.description,
+        })
+        .from(reviews)
+        .innerJoin(users, eq(reviews.clientId, users.id))
+        .leftJoin(hireRequests, eq(reviews.requestId, hireRequests.id))
+        .leftJoin(cities, eq(hireRequests.cityId, cities.id))
+        .where(and(eq(reviews.engineerId, row.id), eq(reviews.visibility, 'VISIBLE')))
+        .orderBy(desc(reviews.createdAt)),
+      db
+        .select({ value: count() })
+        .from(hireRequests)
+        .where(and(eq(hireRequests.engineerId, row.id), eq(hireRequests.status, 'COMPLETED'))),
+    ]);
+
+    const projectIds = projectRows.map((p) => p.id);
+    const reviewIds = reviewRows.map((r) => r.id);
+
+    const [allPhotos, allReplies] = await Promise.all([
+      projectIds.length > 0
+        ? db
+            .select({
+              id: projectPhotos.id,
+              projectId: projectPhotos.projectId,
+              storageKey: projectPhotos.storageKey,
+              width: projectPhotos.width,
+              height: projectPhotos.height,
+            })
+            .from(projectPhotos)
+            .where(inArray(projectPhotos.projectId, projectIds))
+            .orderBy(asc(projectPhotos.sortOrder))
+        : Promise.resolve([]),
+      reviewIds.length > 0
+        ? db
+            .select({
+              reviewId: reviewReplies.reviewId,
+              text: reviewReplies.text,
+              createdAt: reviewReplies.createdAt,
+            })
+            .from(reviewReplies)
+            .where(inArray(reviewReplies.reviewId, reviewIds))
+        : Promise.resolve([]),
+    ]);
 
     const photosByProject = new Map<
       string,
       Array<{ id: string; storageKey: string; width: number; height: number }>
     >();
-
-    for (const proj of projectRows) {
-      const photos = await db
-        .select({
-          id: projectPhotos.id,
-          storageKey: projectPhotos.storageKey,
-          width: projectPhotos.width,
-          height: projectPhotos.height,
-        })
-        .from(projectPhotos)
-        .where(eq(projectPhotos.projectId, proj.id))
-        .orderBy(asc(projectPhotos.sortOrder));
-      photosByProject.set(proj.id, photos);
+    for (const ph of allPhotos) {
+      const list = photosByProject.get(ph.projectId) ?? [];
+      list.push({
+        id: ph.id,
+        storageKey: ph.storageKey,
+        width: ph.width,
+        height: ph.height,
+      });
+      photosByProject.set(ph.projectId, list);
     }
-
-    const reviewRows = await db
-      .select({
-        id: reviews.id,
-        requestId: reviews.requestId,
-        rating: reviews.rating,
-        text: reviews.text,
-        createdAt: reviews.createdAt,
-        clientName: users.fullName,
-        clientAvatarUrl: users.avatarUrl,
-        projectType: hireRequests.projectType,
-        projectCityName: cities.name,
-        projectCompletedAt: hireRequests.completedAt,
-        engagementDescription: hireRequests.description,
-      })
-      .from(reviews)
-      .innerJoin(users, eq(reviews.clientId, users.id))
-      .leftJoin(hireRequests, eq(reviews.requestId, hireRequests.id))
-      .leftJoin(cities, eq(hireRequests.cityId, cities.id))
-      .where(and(eq(reviews.engineerId, row.id), eq(reviews.visibility, 'VISIBLE')))
-      .orderBy(desc(reviews.createdAt));
 
     const repliesMap = new Map<string, { text: string; createdAt: Date }>();
-    for (const rev of reviewRows) {
-      const [rep] = await db
-        .select({ text: reviewReplies.text, createdAt: reviewReplies.createdAt })
-        .from(reviewReplies)
-        .where(eq(reviewReplies.reviewId, rev.id));
-      if (rep) repliesMap.set(rev.id, rep);
+    for (const rep of allReplies) {
+      repliesMap.set(rep.reviewId, { text: rep.text, createdAt: rep.createdAt });
     }
 
-    const completedRows = await db
-      .select({ id: hireRequests.id })
-      .from(hireRequests)
-      .where(and(eq(hireRequests.engineerId, row.id), eq(hireRequests.status, 'COMPLETED')));
+    const completedHiresCount = Number(completedAgg[0]?.value ?? 0);
 
     let reviewEligibility: {
       isAuthenticated: boolean;
@@ -589,11 +698,15 @@ router.get('/engineers/:slug', optionalAuth, async (req: AuthedRequest, res) => 
       );
     }
 
+    res.setHeader(
+      'Cache-Control',
+      req.authUser ? 'private, no-cache' : 'public, max-age=30, stale-while-revalidate=60'
+    );
     res.json({
       engineer: {
         ...row,
         score: Number(row.score),
-        completedHiresCount: completedRows.length,
+        completedHiresCount,
         serviceCities: serviceRows,
       },
       projects: projectRows.map((p) => ({
@@ -948,36 +1061,58 @@ router.get('/geocode', async (req, res) => {
   }
 });
 
-router.get('/media/projects/:filename', async (req, res) => {
-  try {
-    const filePath = resolveSafeStoragePath(PUBLIC_PROJECT_STORAGE_DIR, req.params.filename);
-    if (!filePath || !fs.existsSync(filePath)) {
-      res.status(404).json({ error: 'Image not found.' });
-      return;
-    }
-    res.setHeader('Content-Type', 'image/webp');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.sendFile(filePath);
-  } catch (err) {
-    console.error('GET /api/media/projects/:filename failed:', err);
-    res.status(500).json({ error: 'Unable to load image.' });
+router.get('/media/projects/:filename', (req, res) => {
+  const filePath = resolveSafeStoragePath(PUBLIC_PROJECT_STORAGE_DIR, req.params.filename);
+  if (!filePath) {
+    res.status(404).json({ error: 'Image not found.' });
+    return;
   }
+  res.sendFile(
+    filePath,
+    {
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    },
+    (err) => {
+      if (!err || res.headersSent) return;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        res.status(404).json({ error: 'Image not found.' });
+      } else {
+        console.error('GET /api/media/projects/:filename failed:', err);
+        res.status(500).json({ error: 'Unable to load image.' });
+      }
+    }
+  );
 });
 
-router.get('/media/avatars/:filename', async (req, res) => {
-  try {
-    const filePath = resolveSafeStoragePath(PUBLIC_AVATAR_STORAGE_DIR, req.params.filename);
-    if (!filePath || !fs.existsSync(filePath)) {
-      res.status(404).json({ error: 'Avatar not found.' });
-      return;
-    }
-    res.setHeader('Content-Type', 'image/webp');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.sendFile(filePath);
-  } catch (err) {
-    console.error('GET /api/media/avatars/:filename failed:', err);
-    res.status(500).json({ error: 'Unable to load avatar.' });
+router.get('/media/avatars/:filename', (req, res) => {
+  const filePath = resolveSafeStoragePath(PUBLIC_AVATAR_STORAGE_DIR, req.params.filename);
+  if (!filePath) {
+    res.status(404).json({ error: 'Avatar not found.' });
+    return;
   }
+  res.sendFile(
+    filePath,
+    {
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    },
+    (err) => {
+      if (!err || res.headersSent) return;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        res.status(404).json({ error: 'Avatar not found.' });
+      } else {
+        console.error('GET /api/media/avatars/:filename failed:', err);
+        res.status(500).json({ error: 'Unable to load avatar.' });
+      }
+    }
+  );
 });
 
 router.get('/studio-models', async (_req, res) => {
@@ -1020,6 +1155,7 @@ router.get('/studio-models', async (_req, res) => {
       )
       .orderBy(asc(projects.kind), desc(projects.year), desc(projects.createdAt));
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
     res.json({
       models: rows.map((row) => ({
         projectId: row.projectId,

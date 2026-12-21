@@ -183,12 +183,14 @@ export function canLeaveReview(status: HireRequestStatus, hasExistingReview: boo
   return status === 'COMPLETED' && !hasExistingReview;
 }
 
+const POPCOUNT4 = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+
 export function hammingDistanceHex(hexA: string, hexB: string): number {
   if (hexA.length !== 16 || hexB.length !== 16) return 64;
   let dist = 0;
   for (let i = 0; i < 16; i++) {
-    const xor = parseInt(hexA[i], 16) ^ parseInt(hexB[i], 16);
-    dist += xor.toString(2).split('1').length - 1;
+    const xor = (parseInt(hexA[i], 16) ^ parseInt(hexB[i], 16)) & 0x0f;
+    dist += POPCOUNT4[xor];
   }
   return dist;
 }

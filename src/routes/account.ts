@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
-import { and, desc, eq, gte, isNull, ne } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   cities,
@@ -481,14 +481,21 @@ router.get(
         .where(and(eq(projects.engineerId, profile.id), isNull(projects.deletedAt)))
         .orderBy(desc(projects.createdAt));
 
-      const result = [];
-      for (const p of list) {
-        const photos = await db
-          .select()
-          .from(projectPhotos)
-          .where(eq(projectPhotos.projectId, p.id));
-        result.push({ ...p, photos });
+      const projectIds = list.map((p) => p.id);
+      const allPhotos =
+        projectIds.length > 0
+          ? await db
+              .select()
+              .from(projectPhotos)
+              .where(inArray(projectPhotos.projectId, projectIds))
+          : [];
+      const photosByProject = new Map<string, typeof allPhotos>();
+      for (const ph of allPhotos) {
+        const arr = photosByProject.get(ph.projectId) ?? [];
+        arr.push(ph);
+        photosByProject.set(ph.projectId, arr);
       }
+      const result = list.map((p) => ({ ...p, photos: photosByProject.get(p.id) ?? [] }));
 
       res.json({
         projects: result,
@@ -533,11 +540,39 @@ router.post(
         return;
       }
 
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+
+      const [serviceCityRows, samplePlanAgg, todaysProjectAgg, todaysPhotoAgg] =
+        await Promise.all([
+          db
+            .select({ cityId: engineerServiceCities.cityId })
+            .from(engineerServiceCities)
+            .where(eq(engineerServiceCities.engineerId, profile.id)),
+          parsed.data.kind === 'SAMPLE_PLAN'
+            ? db
+                .select({ value: count() })
+                .from(projects)
+                .where(
+                  and(
+                    eq(projects.engineerId, profile.id),
+                    eq(projects.kind, 'SAMPLE_PLAN'),
+                    isNull(projects.deletedAt)
+                  )
+                )
+            : Promise.resolve([{ value: 0 }]),
+          db
+            .select({ value: count() })
+            .from(projects)
+            .where(and(eq(projects.engineerId, profile.id), gte(projects.createdAt, startOfDay))),
+          db
+            .select({ value: count() })
+            .from(projectPhotos)
+            .innerJoin(projects, eq(projectPhotos.projectId, projects.id))
+            .where(and(eq(projects.engineerId, profile.id), gte(projectPhotos.createdAt, startOfDay))),
+        ]);
+
       // Check city belongs to primary or service cities
-      const serviceCityRows = await db
-        .select({ cityId: engineerServiceCities.cityId })
-        .from(engineerServiceCities)
-        .where(eq(engineerServiceCities.engineerId, profile.id));
       const allowedCityIds = new Set([
         profile.primaryCityId,
         ...serviceCityRows.map((s) => s.cityId),
@@ -548,45 +583,20 @@ router.post(
       }
 
       // Check 5 SAMPLE_PLAN limit
-      if (parsed.data.kind === 'SAMPLE_PLAN') {
-        const samplePlans = await db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              eq(projects.engineerId, profile.id),
-              eq(projects.kind, 'SAMPLE_PLAN'),
-              isNull(projects.deletedAt)
-            )
-          );
-        if (samplePlans.length >= 5) {
-          res.status(400).json({
-            error: 'You have reached the maximum of 5 sample plan projects. Remove one or upload a built project.',
-          });
-          return;
-        }
+      if (parsed.data.kind === 'SAMPLE_PLAN' && Number(samplePlanAgg[0]?.value ?? 0) >= 5) {
+        res.status(400).json({
+          error: 'You have reached the maximum of 5 sample plan projects. Remove one or upload a built project.',
+        });
+        return;
       }
 
       // Check daily limits: 20 projects/day, 100 photos/day
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-      const todaysProjects = await db
-        .select({ id: projects.id })
-        .from(projects)
-        .where(and(eq(projects.engineerId, profile.id), gte(projects.createdAt, startOfDay)));
-
-      if (todaysProjects.length >= 20) {
+      if (Number(todaysProjectAgg[0]?.value ?? 0) >= 20) {
         res.status(429).json({ error: 'Daily limit of 20 new projects reached. Try again tomorrow.' });
         return;
       }
 
-      const todaysPhotos = await db
-        .select({ id: projectPhotos.id })
-        .from(projectPhotos)
-        .innerJoin(projects, eq(projectPhotos.projectId, projects.id))
-        .where(and(eq(projects.engineerId, profile.id), gte(projectPhotos.createdAt, startOfDay)));
-
-      if (todaysPhotos.length + files.length > 100) {
+      if (Number(todaysPhotoAgg[0]?.value ?? 0) + files.length > 100) {
         res.status(429).json({ error: 'Daily limit of 100 new photos reached. Try again tomorrow.' });
         return;
       }
