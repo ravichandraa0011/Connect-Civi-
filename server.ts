@@ -359,7 +359,7 @@ async function startServer(): Promise<void> {
     );
     app.use(
       '/src/assets',
-      express.static(path.join(distDir, 'src/assets'), { maxAge: '7d', immutable: false })
+      express.static(path.join(distDir, 'src/assets'), { maxAge: '30d', immutable: false })
     );
     app.use(express.static(distDir, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => {
