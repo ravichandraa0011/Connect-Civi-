@@ -11,6 +11,14 @@ const MapsKeyContext = createContext<MapsKeyState>({ apiKey: '', ready: false })
 let cachedMapsApiKey: string | null = null;
 let mapsConfigPromise: Promise<string> | null = null;
 
+function normalizeApiKey(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || /^(?:MY_|YOUR_|PLACEHOLDER|REPLACE)/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
 function fetchMapsApiKey(): Promise<string> {
   if (cachedMapsApiKey !== null) {
     return Promise.resolve(cachedMapsApiKey);
@@ -22,7 +30,7 @@ function fetchMapsApiKey(): Promise<string> {
         return (await res.json()) as { apiKey?: string };
       })
       .then((data) => {
-        const key = (data.apiKey || '').trim();
+        const key = normalizeApiKey(data.apiKey);
         cachedMapsApiKey = key;
         return key;
       })
@@ -36,7 +44,7 @@ function fetchMapsApiKey(): Promise<string> {
 }
 
 export function MapsKeyProvider({ children }: { children: React.ReactNode }) {
-  const envKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+  const envKey = normalizeApiKey(import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined);
   const initialKey = envKey || cachedMapsApiKey || '';
   const [apiKey, setApiKey] = useState<string>(initialKey);
   const [ready, setReady] = useState<boolean>(Boolean(envKey) || cachedMapsApiKey !== null);

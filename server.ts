@@ -385,7 +385,7 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Connect Civi running on http://0.0.0.0:${port}`);
+    console.log(`Connect Civi running on http://localhost:${port}`);
   });
 }
 

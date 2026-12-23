@@ -1,5 +1,5 @@
 /// <reference types="google.maps" />
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdvancedMarker,
   InfoWindow,
@@ -12,6 +12,10 @@ import {
 } from '@vis.gl/react-google-maps';
 import { MapsKeyProvider, useMapsKeyState } from '../context/MapsKeyContext.tsx';
 import { UserAvatar } from './UiPrimitives.tsx';
+
+const LeafletEngineerMap = lazy(() =>
+  import('./LeafletEngineerMap.tsx').then((m) => ({ default: m.LeafletEngineerMap }))
+);
 
 export interface MapMarkerPoint {
   id: string;
@@ -171,11 +175,24 @@ function GoogleMapInner({
     loadingStatus === APILoadingStatus.AUTH_FAILURE
   ) {
     return (
-      <div
-        className={`flex w-full items-center justify-center surface-card p-6 md:p-8 text-center text-[15px] text-text-2 ${heightClass}`}
+      <Suspense
+        fallback={
+          <div
+            className={`flex w-full items-center justify-center surface-card text-[15px] text-text-2 ${heightClass}`}
+          >
+            Loading map
+          </div>
+        }
       >
-        Unable to load Google Maps right now. Verify your API key or quota settings.
-      </div>
+        <LeafletEngineerMap
+          engineers={engineers}
+          center={center}
+          zoom={zoom}
+          selectedId={selectedId}
+          onSelectEngineer={onSelectEngineer}
+          heightClass={heightClass}
+        />
+      </Suspense>
     );
   }
 
@@ -294,14 +311,24 @@ function EngineerMapContent({
 
   if (!apiKey) {
     return (
-      <div
-        className={`flex w-full flex-col items-center justify-center gap-2 surface-card p-6 md:p-8 text-center ${heightClass}`}
+      <Suspense
+        fallback={
+          <div
+            className={`flex w-full items-center justify-center surface-card text-[15px] text-text-2 ${heightClass}`}
+          >
+            Loading map
+          </div>
+        }
       >
-        <p className="text-[15px] font-medium text-text">Google Maps API key unavailable</p>
-        <p className="max-w-[420px] text-[13px] text-text-2">
-          Configure Google Maps Platform in AI Studio settings to display interactive engineer locations.
-        </p>
-      </div>
+        <LeafletEngineerMap
+          engineers={engineers}
+          center={center}
+          zoom={zoom}
+          selectedId={selectedId}
+          onSelectEngineer={onSelectEngineer}
+          heightClass={heightClass}
+        />
+      </Suspense>
     );
   }
 

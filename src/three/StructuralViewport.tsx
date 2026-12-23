@@ -12,6 +12,64 @@ import {
 import { applyFinishPalette, createMaterialBundle, type MaterialBundle } from './materials.ts';
 import { buildStructureModel, type BuiltStructure } from './models.ts';
 
+export type LightingMood = 'studio' | 'daylight' | 'blueprint';
+
+interface LightingPresetConfig {
+  keyColor: number;
+  keyIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  rimColor: number;
+  rimIntensity: number;
+  fogColor: number;
+  exposure: number;
+  envIntensity: number;
+  backdrop: string;
+}
+
+export const LIGHTING_PRESETS: Record<LightingMood, LightingPresetConfig> = {
+  studio: {
+    keyColor: 0xfff4e2,
+    keyIntensity: 2.45,
+    hemiSky: 0xdbeafe,
+    hemiGround: 0x334155,
+    hemiIntensity: 0.96,
+    rimColor: 0xc7dcf5,
+    rimIntensity: 0.72,
+    fogColor: 0x162235,
+    exposure: 1.08,
+    envIntensity: 0.95,
+    backdrop: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)',
+  },
+  daylight: {
+    keyColor: 0xfff9ee,
+    keyIntensity: 3.0,
+    hemiSky: 0xe0f2fe,
+    hemiGround: 0x64748b,
+    hemiIntensity: 1.25,
+    rimColor: 0xbae6fd,
+    rimIntensity: 0.65,
+    fogColor: 0x243b55,
+    exposure: 1.22,
+    envIntensity: 1.15,
+    backdrop: 'linear-gradient(180deg, #1E3A5F 0%, #334E68 58%, #1E293B 100%)',
+  },
+  blueprint: {
+    keyColor: 0x93c5fd,
+    keyIntensity: 2.1,
+    hemiSky: 0x60a5fa,
+    hemiGround: 0x0f172a,
+    hemiIntensity: 0.82,
+    rimColor: 0xff9a6e,
+    rimIntensity: 1.05,
+    fogColor: 0x0b1220,
+    exposure: 1.12,
+    envIntensity: 0.78,
+    backdrop: 'linear-gradient(180deg, #070B14 0%, #0F1B33 65%, #162238 100%)',
+  },
+};
+
 export interface SelectedPartInfo {
   key: string;
   label: string;
@@ -32,6 +90,9 @@ interface StructuralViewportProps {
   presetVersion: number;
   hiddenLayers?: Record<string, boolean>;
   selectedPartKey?: string | null;
+  autoRotate?: boolean;
+  lightingMood?: LightingMood;
+  onAutoRotateChange?: (active: boolean) => void;
   onSelectPart: (part: SelectedPartInfo | null) => void;
   onHoverPart?: (part: HoveredPartInfo | null) => void;
 }
@@ -40,6 +101,11 @@ interface StructuralViewportProps {
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _pointerNdc = new THREE.Vector2();
+const _targetKeyColor = new THREE.Color();
+const _targetHemiSky = new THREE.Color();
+const _targetHemiGround = new THREE.Color();
+const _targetRimColor = new THREE.Color();
+const _targetFogColor = new THREE.Color();
 
 let cachedSoftwareWebGL: boolean | null = null;
 
@@ -81,11 +147,15 @@ export function StructuralViewport({
   presetVersion,
   hiddenLayers,
   selectedPartKey,
+  autoRotate = false,
+  lightingMood = 'studio',
+  onAutoRotateChange,
   onSelectPart,
   onHoverPart,
 }: StructuralViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [isBuilding, setIsBuilding] = useState<boolean>(true);
+  const activeMoodConfig = LIGHTING_PRESETS[lightingMood] ?? LIGHTING_PRESETS.studio;
 
   const propsRef = useRef({
     structureId,
@@ -95,6 +165,9 @@ export function StructuralViewport({
     presetVersion,
     hiddenLayers,
     selectedPartKey,
+    autoRotate,
+    lightingMood,
+    onAutoRotateChange,
     onSelectPart,
     onHoverPart,
   });
@@ -106,6 +179,9 @@ export function StructuralViewport({
     presetVersion,
     hiddenLayers,
     selectedPartKey,
+    autoRotate,
+    lightingMood,
+    onAutoRotateChange,
     onSelectPart,
     onHoverPart,
   };
@@ -120,6 +196,8 @@ export function StructuralViewport({
     requestRender: () => void;
     rebuildModel: (id: StructureId) => void;
     setFinish: (finish: FinishId) => void;
+    setLightingMood: (mood: LightingMood) => void;
+    setAutoRotate: (enabled: boolean) => void;
     triggerCameraPreset: (id: StructureId, preset: CameraPresetId) => void;
     syncVisibilityAndHighlight: () => void;
   } | null>(null);
@@ -137,6 +215,10 @@ export function StructuralViewport({
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 520;
 
+    const initialMood = LIGHTING_PRESETS[propsRef.current.lightingMood] ?? LIGHTING_PRESETS.studio;
+    const prefersReducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: !isSoftwareGl,
@@ -144,7 +226,7 @@ export function StructuralViewport({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = initialMood.exposure;
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
     renderer.setSize(width, height);
@@ -153,11 +235,12 @@ export function StructuralViewport({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x162235, 36, 82);
+    scene.fog = new THREE.Fog(initialMood.fogColor, 36, 82);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = initialMood.envIntensity;
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.2, 160);
@@ -169,13 +252,15 @@ export function StructuralViewport({
     controls.target.set(...initialPreset.target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.065;
+    controls.autoRotate = Boolean(propsRef.current.autoRotate) && !isSoftwareGl && !prefersReducedMotion;
+    controls.autoRotateSpeed = 0.6;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
     controls.minDistance = 5;
     controls.maxDistance = 48;
     controls.update();
 
     // Architectural studio lighting rig: warm key + cool skylight hemisphere + crisp rim
-    const keyLight = new THREE.DirectionalLight(0xfff4e2, 2.45);
+    const keyLight = new THREE.DirectionalLight(initialMood.keyColor, initialMood.keyIntensity);
     keyLight.position.set(16, 24, 14);
     keyLight.castShadow = !isSoftwareGl;
     const shadowSize = isMobile ? 512 : 2048;
@@ -190,12 +275,24 @@ export function StructuralViewport({
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.96);
+    const hemiLight = new THREE.HemisphereLight(
+      initialMood.hemiSky,
+      initialMood.hemiGround,
+      initialMood.hemiIntensity
+    );
     scene.add(hemiLight);
 
-    const rimLight = new THREE.DirectionalLight(0xc7dcf5, 0.72);
+    const rimLight = new THREE.DirectionalLight(initialMood.rimColor, initialMood.rimIntensity);
     rimLight.position.set(-14, 12, -16);
     scene.add(rimLight);
+
+    let activeMood: LightingMood = propsRef.current.lightingMood;
+    let lightingTransitioning = false;
+    _targetKeyColor.setHex(initialMood.keyColor);
+    _targetHemiSky.setHex(initialMood.hemiSky);
+    _targetHemiGround.setHex(initialMood.hemiGround);
+    _targetRimColor.setHex(initialMood.rimColor);
+    _targetFogColor.setHex(initialMood.fogColor);
 
     const materials: MaterialBundle = createMaterialBundle(
       propsRef.current.finishId,
@@ -353,19 +450,72 @@ export function StructuralViewport({
         }
       }
 
+      // Smoothly transition lighting rig (zero geometry rebuild)
+      if (lightingTransitioning) {
+        const cfg = LIGHTING_PRESETS[activeMood] ?? LIGHTING_PRESETS.studio;
+        const alpha = 1 - Math.exp(-7 * delta);
+        keyLight.color.lerp(_targetKeyColor, alpha);
+        hemiLight.color.lerp(_targetHemiSky, alpha);
+        hemiLight.groundColor.lerp(_targetHemiGround, alpha);
+        rimLight.color.lerp(_targetRimColor, alpha);
+        if (scene.fog instanceof THREE.Fog) {
+          scene.fog.color.lerp(_targetFogColor, alpha);
+        }
+        keyLight.intensity = THREE.MathUtils.damp(keyLight.intensity, cfg.keyIntensity, 7, delta);
+        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, cfg.hemiIntensity, 7, delta);
+        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, cfg.rimIntensity, 7, delta);
+        renderer.toneMappingExposure = THREE.MathUtils.damp(
+          renderer.toneMappingExposure,
+          cfg.exposure,
+          7,
+          delta
+        );
+        scene.environmentIntensity = THREE.MathUtils.damp(
+          scene.environmentIntensity,
+          cfg.envIntensity,
+          7,
+          delta
+        );
+
+        const done =
+          Math.abs(keyLight.intensity - cfg.keyIntensity) < 0.01 &&
+          Math.abs(renderer.toneMappingExposure - cfg.exposure) < 0.005 &&
+          Math.abs(keyLight.color.r - _targetKeyColor.r) < 0.005 &&
+          Math.abs(keyLight.color.g - _targetKeyColor.g) < 0.005 &&
+          Math.abs(keyLight.color.b - _targetKeyColor.b) < 0.005;
+        if (done) {
+          keyLight.color.copy(_targetKeyColor);
+          hemiLight.color.copy(_targetHemiSky);
+          hemiLight.groundColor.copy(_targetHemiGround);
+          rimLight.color.copy(_targetRimColor);
+          if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(_targetFogColor);
+          keyLight.intensity = cfg.keyIntensity;
+          hemiLight.intensity = cfg.hemiIntensity;
+          rimLight.intensity = cfg.rimIntensity;
+          renderer.toneMappingExposure = cfg.exposure;
+          scene.environmentIntensity = cfg.envIntensity;
+          lightingTransitioning = false;
+        } else {
+          needsAnotherFrame = true;
+        }
+      }
+
       const moved = controls.update();
-      return needsAnotherFrame || Boolean(moved);
+      return needsAnotherFrame || Boolean(moved) || (controls.autoRotate && !document.hidden);
     }
 
     function requestRender() {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameId = requestAnimationFrame((now) => {
-        if (disposed) return;
+        if (disposed || document.hidden) {
+          renderBusy = false;
+          return;
+        }
         renderDirty = false;
         const delta = Math.min((now - lastClockMs) / 1000, 0.08);
         lastClockMs = now;
@@ -388,8 +538,20 @@ export function StructuralViewport({
       });
     }
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && (controls.autoRotate || cameraAnimating || lightingTransitioning)) {
+        lastClockMs = performance.now();
+        requestRender();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     controls.addEventListener('start', () => {
       cameraAnimating = false;
+      if (controls.autoRotate) {
+        controls.autoRotate = false;
+        propsRef.current.onAutoRotateChange?.(false);
+      }
     });
     controls.addEventListener('change', () => {
       requestRender();
@@ -561,6 +723,38 @@ export function StructuralViewport({
         currentBuilt?.invalidateHighlights();
         requestRender();
       },
+      setLightingMood: (mood: LightingMood) => {
+        activeMood = mood;
+        const cfg = LIGHTING_PRESETS[mood] ?? LIGHTING_PRESETS.studio;
+        _targetKeyColor.setHex(cfg.keyColor);
+        _targetHemiSky.setHex(cfg.hemiSky);
+        _targetHemiGround.setHex(cfg.hemiGround);
+        _targetRimColor.setHex(cfg.rimColor);
+        _targetFogColor.setHex(cfg.fogColor);
+        if (isSoftwareGl) {
+          keyLight.color.copy(_targetKeyColor);
+          hemiLight.color.copy(_targetHemiSky);
+          hemiLight.groundColor.copy(_targetHemiGround);
+          rimLight.color.copy(_targetRimColor);
+          if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(_targetFogColor);
+          keyLight.intensity = cfg.keyIntensity;
+          hemiLight.intensity = cfg.hemiIntensity;
+          rimLight.intensity = cfg.rimIntensity;
+          renderer.toneMappingExposure = cfg.exposure;
+          scene.environmentIntensity = cfg.envIntensity;
+          lightingTransitioning = false;
+        } else {
+          lightingTransitioning = true;
+        }
+        requestRender();
+      },
+      setAutoRotate: (enabled: boolean) => {
+        controls.autoRotate = enabled && !isSoftwareGl && !prefersReducedMotion;
+        if (controls.autoRotate) {
+          lastClockMs = performance.now();
+          requestRender();
+        }
+      },
       triggerCameraPreset: (id: StructureId, presetId: CameraPresetId) => {
         const targetSpec = STRUCTURE_SPECS[id] ?? STRUCTURE_SPECS.cable_bridge;
         const preset = targetSpec.cameraPresets[presetId];
@@ -591,6 +785,7 @@ export function StructuralViewport({
       clearTimeout(frameId);
       clearTimeout(buildTimerId);
       resizeObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
@@ -623,6 +818,14 @@ export function StructuralViewport({
   }, [finishId]);
 
   useEffect(() => {
+    sceneStateRef.current?.setLightingMood(lightingMood);
+  }, [lightingMood]);
+
+  useEffect(() => {
+    sceneStateRef.current?.setAutoRotate(Boolean(autoRotate));
+  }, [autoRotate]);
+
+  useEffect(() => {
     sceneStateRef.current?.requestRender();
   }, [explodeFactor]);
 
@@ -649,8 +852,8 @@ export function StructuralViewport({
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden"
-      style={{ background: 'linear-gradient(180deg, #0F172A 0%, #1E293B 100%)' }}
+      className="relative h-full w-full overflow-hidden transition-[background] duration-500 ease-out"
+      style={{ background: activeMoodConfig.backdrop }}
     >
       <div
         ref={mountRef}

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, MapPin, RotateCcw } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, MapPin, Pause, Play, RotateCcw, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import heroCableBridgeImg from '../assets/images/hero_cable_bridge_twilight_1797773315197.jpg';
 import { AppLink, useRouter } from '../context/RouterContext.tsx';
@@ -22,6 +22,7 @@ import {
 } from '../lib/studio3d.ts';
 import type {
   HoveredPartInfo,
+  LightingMood,
   SelectedPartInfo,
 } from '../three/StructuralViewport.tsx';
 
@@ -106,6 +107,12 @@ export function HomePage() {
   const [plinthExplode, setPlinthExplode] = useState(0);
   const [plinthPreset, setPlinthPreset] = useState<CameraPresetId>('isometric');
   const [plinthPresetVersion, setPlinthPresetVersion] = useState(0);
+  const [plinthMood, setPlinthMood] = useState<LightingMood>('studio');
+  const [plinthAutoRotate, setPlinthAutoRotate] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      !(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+  );
   const [hoveredPart, setHoveredPart] = useState<HoveredPartInfo | null>(null);
   const [selectedPart, setSelectedPart] = useState<SelectedPartInfo | null>(null);
   const plinthSectionRef = useRef<HTMLElement | null>(null);
@@ -650,7 +657,13 @@ export function HomePage() {
                       presetVersion={plinthPresetVersion}
                       hiddenLayers={{}}
                       selectedPartKey={selectedPart?.key ?? null}
-                      onSelectPart={setSelectedPart}
+                      autoRotate={plinthAutoRotate}
+                      lightingMood={plinthMood}
+                      onAutoRotateChange={setPlinthAutoRotate}
+                      onSelectPart={(part) => {
+                        setSelectedPart(part);
+                        if (part) setPlinthAutoRotate(false);
+                      }}
                       onHoverPart={setHoveredPart}
                     />
                   </Suspense>
@@ -682,6 +695,55 @@ export function HomePage() {
 
                 <div className="pointer-events-none absolute bottom-3 left-3 rounded-[4px] border border-white/15 bg-[#0B111C]/80 px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-slate-300 backdrop-blur-sm">
                   Drag to orbit · Scroll to zoom · Tap part
+                </div>
+
+                {/* Lighting & Turntable Quick HUD */}
+                <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="3D lighting mood"
+                    className="inline-flex items-center rounded-[4px] border border-white/15 bg-[#0B111C]/80 p-0.5 backdrop-blur-sm"
+                  >
+                    <Sun size={12} className="mx-2 text-slate-400" aria-hidden="true" />
+                    {(['studio', 'daylight', 'blueprint'] as const).map((mood) => (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => setPlinthMood(mood)}
+                        aria-pressed={plinthMood === mood}
+                        className={`min-h-[30px] rounded-[3px] px-2.5 text-[11px] font-medium capitalize transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer ${
+                          plinthMood === mood
+                            ? 'bg-white text-[#0B111C]'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {mood}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlinthAutoRotate((prev) => !prev)}
+                    aria-pressed={plinthAutoRotate}
+                    aria-label={plinthAutoRotate ? 'Pause turntable orbit' : 'Start turntable orbit'}
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[4px] border px-3 text-[11px] font-medium backdrop-blur-sm transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer ${
+                      plinthAutoRotate
+                        ? 'border-[#E05323] bg-[#E05323]/90 text-white'
+                        : 'border-white/15 bg-[#0B111C]/80 text-slate-200 hover:border-white/40 hover:text-white'
+                    }`}
+                  >
+                    {plinthAutoRotate ? (
+                      <>
+                        <Pause size={11} aria-hidden="true" />
+                        Orbiting
+                      </>
+                    ) : (
+                      <>
+                        <Play size={11} aria-hidden="true" />
+                        Orbit
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
 

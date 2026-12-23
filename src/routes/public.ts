@@ -259,10 +259,12 @@ async function buildDirectoryData(): Promise<DirectoryData> {
 }
 
 router.get('/maps-config', (_req, res) => {
-  const apiKey =
+  const rawKey = (
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
-    '';
+    ''
+  ).trim();
+  const apiKey = /^(?:MY_|YOUR_|PLACEHOLDER|REPLACE)/i.test(rawKey) ? '' : rawKey;
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.json({ apiKey });
 });

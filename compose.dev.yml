@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: connect-civi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: connect_civi_local_dev
+      POSTGRES_DB: connect_civi
+    ports:
+      - "5433:5432"
+    volumes:
+      - connect_civi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d connect_civi"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  connect_civi_pgdata:

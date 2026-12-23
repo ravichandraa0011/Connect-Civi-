@@ -12,7 +12,9 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/lib/domain.test.ts",
     "seed": "tsx scripts/seed.ts",
-    "nightly": "tsx scripts/nightly.ts"
+    "nightly": "tsx scripts/nightly.ts",
+    "db:up": "docker compose -f compose.dev.yml up -d",
+    "db:push": "drizzle-kit push --force --config src/db/drizzle.config.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
