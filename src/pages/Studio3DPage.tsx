@@ -6,7 +6,10 @@ import {
   Eye,
   EyeOff,
   Layers,
+  Pause,
+  Play,
   RotateCcw,
+  Sun,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -25,6 +28,7 @@ import {
 import {
   StructuralViewport,
   type HoveredPartInfo,
+  type LightingMood,
   type SelectedPartInfo,
 } from '../three/StructuralViewport.tsx';
 import { AppLink, useRouter } from '../context/RouterContext.tsx';
@@ -103,6 +107,8 @@ export function Studio3DPage() {
   const [hiddenLayers, setHiddenLayers] = useState<Record<string, boolean>>({});
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [structureCategory, setStructureCategory] = useState<StructureCategory | 'all'>('all');
+  const [lightingMood, setLightingMood] = useState<LightingMood>('studio');
+  const [autoRotate, setAutoRotate] = useState<boolean>(false);
 
   const routeParamsRef = useRef({ projectParam, modelParam });
   routeParamsRef.current = { projectParam, modelParam };
@@ -444,7 +450,13 @@ export function Studio3DPage() {
               presetVersion={presetVersion}
               hiddenLayers={hiddenLayers}
               selectedPartKey={selectedPart?.key ?? null}
-              onSelectPart={setSelectedPart}
+              autoRotate={autoRotate}
+              lightingMood={lightingMood}
+              onAutoRotateChange={setAutoRotate}
+              onSelectPart={(part) => {
+                setSelectedPart(part);
+                if (part) setAutoRotate(false);
+              }}
               onHoverPart={setHoveredPart}
             />
           )}
@@ -525,6 +537,57 @@ export function Studio3DPage() {
                   <div className="text-slate-300">{selectedPart.materialNote}</div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Top-right lighting mood & turntable HUD */}
+          {!modelsLoading && (
+            <div className="absolute bottom-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 sm:bottom-auto sm:right-4 sm:top-4">
+              <div
+                role="group"
+                aria-label="3D lighting mood"
+                className="inline-flex items-center rounded-[4px] border border-white/15 bg-[#0B111C]/88 p-0.5 backdrop-blur-sm"
+              >
+                <Sun size={12} className="mx-2 text-slate-400" aria-hidden="true" />
+                {(['studio', 'daylight', 'blueprint'] as const).map((mood) => (
+                  <button
+                    key={mood}
+                    type="button"
+                    onClick={() => setLightingMood(mood)}
+                    aria-pressed={lightingMood === mood}
+                    className={`min-h-[30px] rounded-[3px] px-2.5 text-[11px] font-medium capitalize transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer ${
+                      lightingMood === mood
+                        ? 'bg-white text-[#0B111C]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {mood}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoRotate((prev) => !prev)}
+                aria-pressed={autoRotate}
+                aria-label={autoRotate ? 'Pause turntable orbit' : 'Start turntable orbit'}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[4px] border px-3 text-[11px] font-medium backdrop-blur-sm transition-all duration-150 ease-out active:scale-[0.97] cursor-pointer ${
+                  autoRotate
+                    ? 'border-[#E05323] bg-[#E05323]/90 text-white'
+                    : 'border-white/15 bg-[#0B111C]/88 text-slate-200 hover:border-white/40 hover:text-white'
+                }`}
+              >
+                {autoRotate ? (
+                  <>
+                    <Pause size={11} aria-hidden="true" />
+                    Orbiting
+                  </>
+                ) : (
+                  <>
+                    <Play size={11} aria-hidden="true" />
+                    Orbit
+                  </>
+                )}
+              </button>
             </div>
           )}
         </div>
